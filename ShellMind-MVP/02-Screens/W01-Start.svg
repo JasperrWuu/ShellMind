@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="1680" viewBox="0 0 1440 840" lang="zh-CN">
+<title>首次打开</title>
+<desc>选择左侧协议入口，或从空白页新建连接。</desc>
+<rect x="0" y="0" width="1440" height="840" rx="0" fill="#FAF9F5" stroke="none" stroke-width="1" opacity="1"/>
+<g id="window" transform="translate(0 0)">
+<rect x="0" y="0" width="1440" height="46" rx="0" fill="#F5F4EF" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="0" y="45" width="1440" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<g transform="translate(15 10) scale(0.390625)">
+<rect width="64" height="64" rx="13" fill="#C45A30"/>
+<path fill="#fffaf2" d="M0 14h64v2H0zM9 64Q3 53 11 41L11 26Q11 21 15 24L25 32Q32 30 39 32L49 24Q53 21 53 26L53 41Q61 53 55 64Z"/>
+<g fill="#fffaf2"><circle cx="9" cy="8" r="2.6"/><circle cx="17" cy="8" r="2.6"/></g>
+<path d="M19 43L29 49L19 55M36 55H46" fill="none" stroke="#bb4f29" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.5"/></g>
+<text xml:space="preserve" x="50" y="28.44" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="500" fill="#292824">ShellMind</text>
+<rect x="490" y="8" width="460" height="30" rx="6" fill="#FAF9F5" stroke="#D8D6CC" stroke-width="1" opacity="1"/>
+<g transform="translate(508 23) scale(0.7083333333333334) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></g>
+<g transform="translate(1258 23) scale(0.8333333333333334) translate(-12 -12)" stroke="#292824" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></g>
+<rect x="1284" y="15" width="1" height="16" rx="0" fill="#D8D6CC" stroke="none" stroke-width="1" opacity="1"/>
+<g transform="translate(1316 23) scale(0.6666666666666666) translate(-12 -12)" stroke="#292824" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M5 12h14"/></g>
+<g transform="translate(1365 23) scale(0.6666666666666666) translate(-12 -12)" stroke="#292824" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><rect width="18" height="18" x="3" y="3" rx="2"/></g>
+<g transform="translate(1414 23) scale(0.6666666666666666) translate(-12 -12)" stroke="#292824" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>
+</g>
+<g id="connections" transform="translate(0 46)">
+<rect x="0" y="0" width="258" height="794" rx="0" fill="#F5F4EF" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="257" y="0" width="1" height="794" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="0" y="31" width="257" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="18" y="20.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#292824">Connections</text>
+<g transform="translate(31 61) scale(0.75) translate(-12 -12)" stroke="#514E47" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>
+<text xml:space="preserve" x="55" y="65.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">Terminal</text>
+<g transform="translate(31 95) scale(0.75) translate(-12 -12)" stroke="#514E47" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></g>
+<text xml:space="preserve" x="55" y="99.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">SSH</text>
+<g transform="translate(31 129) scale(0.75) translate(-12 -12)" stroke="#514E47" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></g>
+<text xml:space="preserve" x="55" y="133.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">Telnet</text>
+<g transform="translate(31 163) scale(0.75) translate(-12 -12)" stroke="#514E47" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></g>
+<text xml:space="preserve" x="55" y="167.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">RDP</text>
+<g transform="translate(31 197) scale(0.75) translate(-12 -12)" stroke="#514E47" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z"/><path d="M17 21v-2"/><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10"/><path d="M21 21v-2"/><path d="M3 5V3"/><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z"/><path d="M7 5V3"/></g>
+<text xml:space="preserve" x="55" y="201.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">Serial</text>
+<rect x="17" y="226" width="223" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="19" y="257.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#6B6860">Sessions</text>
+<g transform="translate(228 253) scale(0.75) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></g>
+<text xml:space="preserve" x="20" y="298.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="400" fill="#6B6860">还没有保存的会话</text>
+<rect x="0" y="764" width="257" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<g transform="translate(25 779) scale(0.7083333333333334) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></g>
+<text xml:space="preserve" x="44" y="783.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#292824">Sessions</text>
+<g transform="translate(201 779) scale(0.7083333333333334) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></g>
+<g transform="translate(236 779) scale(0.7083333333333334) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g>
+</g>
+<g id="tabs" transform="translate(258 46)">
+<rect x="0" y="0" width="1182" height="32" rx="0" fill="#F5F4EF" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="0" y="31" width="1182" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+</g>
+<g id="status" transform="translate(258 810)">
+<rect x="0" y="0" width="1182" height="30" rx="0" fill="#F5F4EF" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="0" y="0" width="1182" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+</g>
+<g id="start" transform="translate(849 427)">
+<g transform="translate(0 -66) scale(1.9166666666666667) translate(-12 -12)" stroke="#A54726" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></g>
+<text xml:space="preserve" x="0" y="7.14" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="21" font-weight="500" fill="#292824">还没有打开的会话</text>
+<text xml:space="preserve" x="0" y="41.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#6B6860">从左侧选择协议或已保存的会话。</text>
+<rect x="-64.5" y="77.5" width="129" height="33" rx="6" fill="#A54726" stroke="#A54726" stroke-width="1" opacity="1"/>
+<g transform="translate(-32 94) scale(0.6666666666666666) translate(-12 -12)" stroke="#FFFEFA" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M5 12h14"/><path d="M12 5v14"/></g>
+<text xml:space="preserve" x="11" y="98.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#FFFEFA">新建连接</text>
+</g>
+</svg>

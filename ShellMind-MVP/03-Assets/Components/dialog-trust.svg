@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="592" height="300" viewBox="0 0 592 300" lang="zh-CN">
+<g id="dialog-trust" transform="translate(18 18)">
+<rect x="-10" y="-2" width="576" height="284" rx="22" fill="#40311D" stroke="none" stroke-width="0" opacity="0.012"/>
+<rect x="-7" y="0" width="570" height="278" rx="19" fill="#40311D" stroke="none" stroke-width="0" opacity="0.018"/>
+<rect x="-4" y="1" width="564" height="272" rx="16" fill="#40311D" stroke="none" stroke-width="0" opacity="0.026"/>
+<rect x="-2" y="1" width="560" height="268" rx="14" fill="#40311D" stroke="none" stroke-width="0" opacity="0.034"/>
+<rect x="-1" y="1" width="558" height="266" rx="13" fill="#40311D" stroke="none" stroke-width="0" opacity="0.035"/>
+<rect x="0" y="0" width="556" height="264" rx="12" fill="#FFFEFA" stroke="#DCD8CE" stroke-width="1" opacity="1"/>
+<g transform="translate(34 33) scale(0.8333333333333334) translate(-12 -12)" stroke="#A54726" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></g>
+<text xml:space="preserve" x="55" y="38.78" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="500" fill="#292824">首次连接此主机</text>
+<g transform="translate(530 32) scale(0.75) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>
+<rect x="24" y="185" width="508" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="344.5" y="207.5" width="75" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="382" y="228.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#292824">取消</text>
+<rect x="430.5" y="207.5" width="101" height="33" rx="6" fill="#A54726" stroke="#A54726" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="481" y="228.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#FFFEFA">信任并连接</text>
+<text xml:space="preserve" x="24" y="79.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">请通过可信渠道核对指纹，确认无误后再继续。</text>
+<text xml:space="preserve" x="24" y="107.42" text-anchor="start" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#6B6860">192.168.1.1:22</text>
+<rect x="152" y="97" width="1" height="12" rx="0" fill="#C7C3B9" stroke="none" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="168" y="107.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="400" fill="#6B6860">ED25519</text>
+<rect x="24" y="121" width="508" height="44" rx="6" fill="#F5F4EF" stroke="#E5E2DA" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="36" y="147.42" text-anchor="start" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#292824">SHA256:rb2f3jW7qQT8pN5jV1gAhzFhPYM2x9nA4cXS1E3Q4Rw</text>
+<g transform="translate(510 143) scale(0.6666666666666666) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g>
+</g>
+</svg>

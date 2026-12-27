@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="84" viewBox="0 0 680 84" lang="zh-CN">
+<g id="reconnect" transform="translate(0 0)">
+<rect x="0" y="0" width="680" height="84" rx="7" fill="#FBF2DF" stroke="none" stroke-width="1" opacity="1"/>
+<g transform="translate(23 26) scale(0.75) translate(-12 -12)" stroke="#8B5E16" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></g>
+<text xml:space="preserve" x="42" y="31.1" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="15" font-weight="500" fill="#292824">与 FW1 的连接已中断</text>
+<text xml:space="preserve" x="42" y="59.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="400" fill="#6B6860">终端输出已保留。重新连接后可继续输入。</text>
+<rect x="552.5" y="25.5" width="109" height="33" rx="6" fill="#A54726" stroke="#A54726" stroke-width="1" opacity="1"/>
+<g transform="translate(575 42) scale(0.6666666666666666) translate(-12 -12)" stroke="#FFFEFA" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></g>
+<text xml:space="preserve" x="618" y="46.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#FFFEFA">重新连接</text>
+</g>
+</svg>

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="496" height="216" viewBox="0 0 496 216" lang="zh-CN">
+<g id="global-search" transform="translate(18 18)">
+<rect x="-3" y="-3" width="466" height="40" rx="9" fill="#F7E7DF" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="0.5" y="0.5" width="459" height="33" rx="6" fill="#FFFEFA" stroke="#A54726" stroke-width="1.5" opacity="1"/>
+<g transform="translate(19 17) scale(0.6666666666666666) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></g>
+<text xml:space="preserve" x="35" y="21.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">FW</text>
+<g transform="translate(442 17) scale(0.6666666666666666) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>
+<rect x="61" y="8" width="1" height="18" rx="0" fill="#A54726" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="-10" y="39" width="480" height="159" rx="18" fill="#40311D" stroke="none" stroke-width="0" opacity="0.012"/>
+<rect x="-7" y="41" width="474" height="153" rx="15" fill="#40311D" stroke="none" stroke-width="0" opacity="0.018"/>
+<rect x="-4" y="42" width="468" height="147" rx="12" fill="#40311D" stroke="none" stroke-width="0" opacity="0.026"/>
+<rect x="-2" y="42" width="464" height="143" rx="10" fill="#40311D" stroke="none" stroke-width="0" opacity="0.034"/>
+<rect x="-1" y="42" width="462" height="141" rx="9" fill="#40311D" stroke="none" stroke-width="0" opacity="0.035"/>
+<rect x="0" y="41" width="460" height="139" rx="8" fill="#FFFEFA" stroke="#DCD8CE" stroke-width="1" opacity="1"/>
+<rect x="6" y="47" width="448" height="38" rx="5" fill="#F7E7DF" stroke="none" stroke-width="1" opacity="1"/>
+<g transform="translate(24 65) scale(0.6666666666666666) translate(-12 -12)" stroke="#A54726" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></g>
+<text xml:space="preserve" x="44" y="69.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#A54726">FW1</text>
+<text xml:space="preserve" x="162" y="69.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="400" fill="#6B6860">实验室</text>
+<text xml:space="preserve" x="443" y="69.42" text-anchor="end" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#6B6860">192.168.1.1</text>
+<g transform="translate(24 108) scale(0.6666666666666666) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></g>
+<text xml:space="preserve" x="44" y="112.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">FW2</text>
+<text xml:space="preserve" x="162" y="112.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="400" fill="#6B6860">实验室</text>
+<text xml:space="preserve" x="443" y="112.42" text-anchor="end" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#6B6860">192.168.1.2</text>
+<g transform="translate(24 151) scale(0.6666666666666666) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></g>
+<text xml:space="preserve" x="44" y="155.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">FW-Backup</text>
+<text xml:space="preserve" x="162" y="155.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="400" fill="#6B6860">生产环境</text>
+<text xml:space="preserve" x="443" y="155.42" text-anchor="end" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#6B6860">10.0.1.22</text>
+</g>
+</svg>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="30" viewBox="0 0 780 30" lang="zh-CN">
+<g id="status" transform="translate(0 0)">
+<rect x="0" y="0" width="780" height="30" rx="0" fill="#F5F4EF" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="0" y="0" width="780" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="22" y="11" width="8" height="8" rx="4" fill="#287A59" stroke="none" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="40" y="19.08" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="400" fill="#6B6860">已连接</text>
+<rect x="99" y="9" width="1" height="12" rx="0" fill="#C7C3B9" stroke="none" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="114" y="19.08" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="400" fill="#6B6860">SSH</text>
+<rect x="150" y="9" width="1" height="12" rx="0" fill="#C7C3B9" stroke="none" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="165" y="19.08" text-anchor="start" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="12" font-weight="400" fill="#6B6860">192.168.1.1</text>
+<text xml:space="preserve" x="641" y="19.08" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="400" fill="#6B6860">UTF-8</text>
+<rect x="694" y="9" width="1" height="12" rx="0" fill="#C7C3B9" stroke="none" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="758" y="19.08" text-anchor="end" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="400" fill="#6B6860">87 × 33</text>
+</g>
+</svg>

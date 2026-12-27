@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="444" height="502" viewBox="0 0 444 502" lang="zh-CN">
+<g id="dialog-telnet" transform="translate(18 18)">
+<rect x="-10" y="-2" width="428" height="486" rx="22" fill="#40311D" stroke="none" stroke-width="0" opacity="0.012"/>
+<rect x="-7" y="0" width="422" height="480" rx="19" fill="#40311D" stroke="none" stroke-width="0" opacity="0.018"/>
+<rect x="-4" y="1" width="416" height="474" rx="16" fill="#40311D" stroke="none" stroke-width="0" opacity="0.026"/>
+<rect x="-2" y="1" width="412" height="470" rx="14" fill="#40311D" stroke="none" stroke-width="0" opacity="0.034"/>
+<rect x="-1" y="1" width="410" height="468" rx="13" fill="#40311D" stroke="none" stroke-width="0" opacity="0.035"/>
+<rect x="0" y="0" width="408" height="466" rx="12" fill="#FFFEFA" stroke="#DCD8CE" stroke-width="1" opacity="1"/>
+<g transform="translate(34 33) scale(0.8333333333333334) translate(-12 -12)" stroke="#A54726" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></g>
+<text xml:space="preserve" x="55" y="38.78" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="500" fill="#292824">新建 Telnet 连接</text>
+<g transform="translate(382 32) scale(0.75) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>
+<rect x="24" y="387" width="360" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="216.5" y="409.5" width="75" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="254" y="430.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#292824">取消</text>
+<rect x="302.5" y="409.5" width="81" height="33" rx="6" fill="#A54726" stroke="#A54726" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="343" y="430.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#FFFEFA">连接</text>
+<text xml:space="preserve" x="24" y="88.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#292824">主机名或 IP</text>
+<rect x="24.5" y="101.5" width="247" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="35" y="122.76" text-anchor="start" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="14" font-weight="400" fill="#292824">192.168.1.2</text>
+<text xml:space="preserve" x="288" y="88.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#292824">端口</text>
+<rect x="288.5" y="101.5" width="95" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="299" y="122.76" text-anchor="start" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="14" font-weight="400" fill="#292824">23</text>
+<rect x="24" y="157" width="360" height="52" rx="6" fill="#FBF2DF" stroke="none" stroke-width="1" opacity="1"/>
+<g transform="translate(44 183) scale(0.7083333333333334) translate(-12 -12)" stroke="#8B5E16" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></g>
+<text xml:space="preserve" x="62" y="187.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="400" fill="#8B5E16">Telnet 明文传输，仅用于可信实验环境。</text>
+<rect x="24" y="231" width="360" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="24.5" y="248.5" width="15" height="15" rx="3" fill="#A54726" stroke="#A54726" stroke-width="1.25" opacity="1"/>
+<g transform="translate(32 256) scale(0.5833333333333334) translate(-12 -12)" stroke="#FFFEFA" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M20 6 9 17l-5-5"/></g>
+<text xml:space="preserve" x="48" y="260.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">保存为会话</text>
+<text xml:space="preserve" x="24" y="299.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#292824">会话名称</text>
+<rect x="24.5" y="312.5" width="171" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="35" y="333.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">FW2</text>
+<text xml:space="preserve" x="212" y="299.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#292824">保存位置</text>
+<rect x="212.5" y="312.5" width="171" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<g transform="translate(231 329) scale(0.6666666666666666) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></g>
+<text xml:space="preserve" x="247" y="333.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">实验室</text>
+<g transform="translate(366 329) scale(0.6666666666666666) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m6 9 6 6 6-6"/></g>
+</g>
+</svg>

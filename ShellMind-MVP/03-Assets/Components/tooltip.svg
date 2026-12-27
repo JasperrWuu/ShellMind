@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="102" height="35" viewBox="0 0 102 35" lang="zh-CN">
+<g id="tooltip" transform="translate(0 0)">
+<rect x="0" y="0" width="102" height="29" rx="5" fill="#292824" stroke="none" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="51" y="18.08" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="400" fill="#FFFEFA">复制地址</text>
+<path d="M 46 28 l 5 6 5 -6" fill="#292824"/></g>
+</svg>

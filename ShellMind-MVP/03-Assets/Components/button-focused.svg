@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="44" viewBox="0 0 112 44" lang="zh-CN">
+<g id="button-focused" transform="translate(5 5)">
+<rect x="-3" y="-3" width="108" height="40" rx="8" fill="none" stroke="#C96442" stroke-width="1.6" opacity="1"/>
+<rect x="0.5" y="0.5" width="101" height="33" rx="6" fill="#A54726" stroke="#A54726" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="51" y="21.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#FFFEFA">连接</text>
+</g>
+</svg>

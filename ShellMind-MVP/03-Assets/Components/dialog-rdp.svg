@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="444" height="502" viewBox="0 0 444 502" lang="zh-CN">
+<g id="dialog-rdp" transform="translate(18 18)">
+<rect x="-10" y="-2" width="428" height="486" rx="22" fill="#40311D" stroke="none" stroke-width="0" opacity="0.012"/>
+<rect x="-7" y="0" width="422" height="480" rx="19" fill="#40311D" stroke="none" stroke-width="0" opacity="0.018"/>
+<rect x="-4" y="1" width="416" height="474" rx="16" fill="#40311D" stroke="none" stroke-width="0" opacity="0.026"/>
+<rect x="-2" y="1" width="412" height="470" rx="14" fill="#40311D" stroke="none" stroke-width="0" opacity="0.034"/>
+<rect x="-1" y="1" width="410" height="468" rx="13" fill="#40311D" stroke="none" stroke-width="0" opacity="0.035"/>
+<rect x="0" y="0" width="408" height="466" rx="12" fill="#FFFEFA" stroke="#DCD8CE" stroke-width="1" opacity="1"/>
+<g transform="translate(34 33) scale(0.8333333333333334) translate(-12 -12)" stroke="#A54726" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></g>
+<text xml:space="preserve" x="55" y="38.78" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="500" fill="#292824">新建远程桌面连接</text>
+<g transform="translate(382 32) scale(0.75) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>
+<rect x="24" y="387" width="360" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="216.5" y="409.5" width="75" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="254" y="430.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#292824">取消</text>
+<rect x="302.5" y="409.5" width="81" height="33" rx="6" fill="#A54726" stroke="#A54726" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="343" y="430.76" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#FFFEFA">连接</text>
+<text xml:space="preserve" x="24" y="88.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#292824">主机名或 IP</text>
+<rect x="24.5" y="101.5" width="247" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="35" y="122.76" text-anchor="start" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="14" font-weight="400" fill="#292824">192.168.1.10</text>
+<text xml:space="preserve" x="288" y="88.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#292824">端口</text>
+<rect x="288.5" y="101.5" width="95" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="299" y="122.76" text-anchor="start" font-family="'Liberation Mono', Consolas, 'Courier New', monospace" font-size="14" font-weight="400" fill="#292824">3389</text>
+<text xml:space="preserve" x="24" y="164.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#292824">用户名</text>
+<rect x="24.5" y="177.5" width="359" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<g transform="translate(43 194) scale(0.6666666666666666) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></g>
+<text xml:space="preserve" x="59" y="198.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">operator</text>
+<text xml:space="preserve" x="24" y="240.42" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#292824">分辨率</text>
+<rect x="24.5" y="253.5" width="233" height="33" rx="6" fill="#FFFEFA" stroke="#C7C3B9" stroke-width="1" opacity="1"/>
+<text xml:space="preserve" x="35" y="274.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">跟随窗口</text>
+<g transform="translate(240 270) scale(0.6666666666666666) translate(-12 -12)" stroke="#6B6860" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m6 9 6 6 6-6"/></g>
+<rect x="283.5" y="262.5" width="15" height="15" rx="3" fill="#FFFEFA" stroke="#908C81" stroke-width="1.25" opacity="1"/>
+<text xml:space="preserve" x="307" y="274.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">全屏</text>
+<rect x="24" y="313" width="360" height="1" rx="0" fill="#E5E2DA" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="24.5" y="337.5" width="15" height="15" rx="3" fill="#FFFEFA" stroke="#908C81" stroke-width="1.25" opacity="1"/>
+<text xml:space="preserve" x="48" y="349.76" text-anchor="start" font-family="Inter, 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="400" fill="#292824">保存为会话</text>
+</g>
+</svg>

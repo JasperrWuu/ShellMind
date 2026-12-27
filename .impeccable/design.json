@@ -1,0 +1,499 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-27T16:39:08.925Z",
+  "title": "Design System: ShellMind 连接版",
+  "extensions": {
+    "colorMeta": {
+      "paper": {
+        "role": "neutral",
+        "displayName": "paper",
+        "canonical": "#FAF9F5",
+        "tonalRamp": [
+          "oklch(15% 0.0013 95.1)",
+          "oklch(26% 0.0030 95.1)",
+          "oklch(38% 0.0045 95.1)",
+          "oklch(49% 0.0054 95.1)",
+          "oklch(61% 0.0050 95.1)",
+          "oklch(72% 0.0041 95.1)",
+          "oklch(84% 0.0025 95.1)",
+          "oklch(95% 0.0009 95.1)"
+        ]
+      },
+      "side": {
+        "role": "neutral",
+        "displayName": "side",
+        "canonical": "#F5F4EF",
+        "tonalRamp": [
+          "oklch(15% 0.0017 97.4)",
+          "oklch(26% 0.0038 97.4)",
+          "oklch(38% 0.0056 97.4)",
+          "oklch(49% 0.0067 97.4)",
+          "oklch(61% 0.0062 97.4)",
+          "oklch(72% 0.0051 97.4)",
+          "oklch(84% 0.0031 97.4)",
+          "oklch(95% 0.0011 97.4)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "ink",
+        "canonical": "#292824",
+        "tonalRamp": [
+          "oklch(15% 0.0018 95.3)",
+          "oklch(26% 0.0041 95.3)",
+          "oklch(38% 0.0061 95.3)",
+          "oklch(49% 0.0073 95.3)",
+          "oklch(61% 0.0068 95.3)",
+          "oklch(72% 0.0056 95.3)",
+          "oklch(84% 0.0034 95.3)",
+          "oklch(95% 0.0012 95.3)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "muted",
+        "canonical": "#6B6860",
+        "tonalRamp": [
+          "oklch(15% 0.0032 89.8)",
+          "oklch(26% 0.0072 89.8)",
+          "oklch(38% 0.0107 89.8)",
+          "oklch(49% 0.0129 89.8)",
+          "oklch(61% 0.0120 89.8)",
+          "oklch(72% 0.0098 89.8)",
+          "oklch(84% 0.0059 89.8)",
+          "oklch(95% 0.0021 89.8)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "line",
+        "canonical": "#E5E2DA",
+        "tonalRamp": [
+          "oklch(15% 0.0028 89.7)",
+          "oklch(26% 0.0063 89.7)",
+          "oklch(38% 0.0093 89.7)",
+          "oklch(49% 0.0112 89.7)",
+          "oklch(61% 0.0104 89.7)",
+          "oklch(72% 0.0085 89.7)",
+          "oklch(84% 0.0052 89.7)",
+          "oklch(95% 0.0018 89.7)"
+        ]
+      },
+      "brand": {
+        "role": "neutral",
+        "displayName": "brand",
+        "canonical": "#C96442",
+        "tonalRamp": [
+          "oklch(15% 0.0344 39.0)",
+          "oklch(26% 0.0770 39.0)",
+          "oklch(38% 0.1142 39.0)",
+          "oklch(49% 0.1375 39.0)",
+          "oklch(61% 0.1279 39.0)",
+          "oklch(72% 0.1045 39.0)",
+          "oklch(84% 0.0633 39.0)",
+          "oklch(95% 0.0220 39.0)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "accent",
+        "canonical": "#A54726",
+        "tonalRamp": [
+          "oklch(15% 0.0332 39.1)",
+          "oklch(26% 0.0744 39.1)",
+          "oklch(38% 0.1103 39.1)",
+          "oklch(49% 0.1329 39.1)",
+          "oklch(61% 0.1236 39.1)",
+          "oklch(72% 0.1010 39.1)",
+          "oklch(84% 0.0611 39.1)",
+          "oklch(95% 0.0213 39.1)"
+        ]
+      },
+      "selected": {
+        "role": "neutral",
+        "displayName": "selected",
+        "canonical": "#F7E7DF",
+        "tonalRamp": [
+          "oklch(15% 0.0051 48.5)",
+          "oklch(26% 0.0115 48.5)",
+          "oklch(38% 0.0171 48.5)",
+          "oklch(49% 0.0206 48.5)",
+          "oklch(61% 0.0191 48.5)",
+          "oklch(72% 0.0156 48.5)",
+          "oklch(84% 0.0095 48.5)",
+          "oklch(95% 0.0033 48.5)"
+        ]
+      },
+      "green": {
+        "role": "neutral",
+        "displayName": "green",
+        "canonical": "#287A59",
+        "tonalRamp": [
+          "oklch(15% 0.0238 162.9)",
+          "oklch(26% 0.0532 162.9)",
+          "oklch(38% 0.0789 162.9)",
+          "oklch(49% 0.0950 162.9)",
+          "oklch(61% 0.0884 162.9)",
+          "oklch(72% 0.0722 162.9)",
+          "oklch(84% 0.0437 162.9)",
+          "oklch(95% 0.0152 162.9)"
+        ]
+      },
+      "red": {
+        "role": "neutral",
+        "displayName": "red",
+        "canonical": "#B73D3D",
+        "tonalRamp": [
+          "oklch(15% 0.0395 24.2)",
+          "oklch(26% 0.0885 24.2)",
+          "oklch(38% 0.1311 24.2)",
+          "oklch(49% 0.1580 24.2)",
+          "oklch(61% 0.1469 24.2)",
+          "oklch(72% 0.1200 24.2)",
+          "oklch(84% 0.0727 24.2)",
+          "oklch(95% 0.0253 24.2)"
+        ]
+      },
+      "warn": {
+        "role": "neutral",
+        "displayName": "warn",
+        "canonical": "#8B5E16",
+        "tonalRamp": [
+          "oklch(15% 0.0253 73.4)",
+          "oklch(26% 0.0567 73.4)",
+          "oklch(38% 0.0841 73.4)",
+          "oklch(49% 0.1013 73.4)",
+          "oklch(61% 0.0942 73.4)",
+          "oklch(72% 0.0770 73.4)",
+          "oklch(84% 0.0466 73.4)",
+          "oklch(95% 0.0162 73.4)"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "white",
+        "canonical": "#FFFEFA",
+        "tonalRamp": [
+          "oklch(15% 0.0013 95.1)",
+          "oklch(26% 0.0030 95.1)",
+          "oklch(38% 0.0045 95.1)",
+          "oklch(49% 0.0054 95.1)",
+          "oklch(61% 0.0050 95.1)",
+          "oklch(72% 0.0041 95.1)",
+          "oklch(84% 0.0025 95.1)",
+          "oklch(95% 0.0009 95.1)"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "border",
+        "canonical": "#C7C3B9",
+        "tonalRamp": [
+          "oklch(15% 0.0036 88.7)",
+          "oklch(26% 0.0081 88.7)",
+          "oklch(38% 0.0120 88.7)",
+          "oklch(49% 0.0145 88.7)",
+          "oklch(61% 0.0135 88.7)",
+          "oklch(72% 0.0110 88.7)",
+          "oklch(84% 0.0067 88.7)",
+          "oklch(95% 0.0023 88.7)"
+        ]
+      },
+      "pressed": {
+        "role": "neutral",
+        "displayName": "pressed",
+        "canonical": "#80351E",
+        "tonalRamp": [
+          "oklch(15% 0.0275 37.5)",
+          "oklch(26% 0.0616 37.5)",
+          "oklch(38% 0.0913 37.5)",
+          "oklch(49% 0.1100 37.5)",
+          "oklch(61% 0.1023 37.5)",
+          "oklch(72% 0.0836 37.5)",
+          "oklch(84% 0.0506 37.5)",
+          "oklch(95% 0.0176 37.5)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "hover",
+        "canonical": "#ECEAE3",
+        "tonalRamp": [
+          "oklch(15% 0.0024 93.6)",
+          "oklch(26% 0.0054 93.6)",
+          "oklch(38% 0.0080 93.6)",
+          "oklch(49% 0.0096 93.6)",
+          "oklch(61% 0.0089 93.6)",
+          "oklch(72% 0.0073 93.6)",
+          "oklch(84% 0.0044 93.6)",
+          "oklch(95% 0.0015 93.6)"
+        ]
+      },
+      "errorBg": {
+        "role": "neutral",
+        "displayName": "errorBg",
+        "canonical": "#FBEDE9",
+        "tonalRamp": [
+          "oklch(15% 0.0040 36.5)",
+          "oklch(26% 0.0091 36.5)",
+          "oklch(38% 0.0134 36.5)",
+          "oklch(49% 0.0162 36.5)",
+          "oklch(61% 0.0150 36.5)",
+          "oklch(72% 0.0123 36.5)",
+          "oklch(84% 0.0074 36.5)",
+          "oklch(95% 0.0026 36.5)"
+        ]
+      },
+      "warnBg": {
+        "role": "neutral",
+        "displayName": "warnBg",
+        "canonical": "#FBF2DF",
+        "tonalRamp": [
+          "oklch(15% 0.0067 85.7)",
+          "oklch(26% 0.0150 85.7)",
+          "oklch(38% 0.0223 85.7)",
+          "oklch(49% 0.0268 85.7)",
+          "oklch(61% 0.0250 85.7)",
+          "oklch(72% 0.0204 85.7)",
+          "oklch(84% 0.0123 85.7)",
+          "oklch(95% 0.0043 85.7)"
+        ]
+      },
+      "goodBg": {
+        "role": "neutral",
+        "displayName": "goodBg",
+        "canonical": "#E6F3EB",
+        "tonalRamp": [
+          "oklch(15% 0.0043 159.1)",
+          "oklch(26% 0.0097 159.1)",
+          "oklch(38% 0.0144 159.1)",
+          "oklch(49% 0.0174 159.1)",
+          "oklch(61% 0.0161 159.1)",
+          "oklch(72% 0.0132 159.1)",
+          "oklch(84% 0.0080 159.1)",
+          "oklch(95% 0.0028 159.1)"
+        ]
+      },
+      "disabled": {
+        "role": "neutral",
+        "displayName": "disabled",
+        "canonical": "#EAE8E1",
+        "tonalRamp": [
+          "oklch(15% 0.0024 93.6)",
+          "oklch(26% 0.0054 93.6)",
+          "oklch(38% 0.0080 93.6)",
+          "oklch(49% 0.0096 93.6)",
+          "oklch(61% 0.0089 93.6)",
+          "oklch(72% 0.0073 93.6)",
+          "oklch(84% 0.0044 93.6)",
+          "oklch(95% 0.0015 93.6)"
+        ]
+      },
+      "disabledInk": {
+        "role": "neutral",
+        "displayName": "disabledInk",
+        "canonical": "#8D8A81",
+        "tonalRamp": [
+          "oklch(15% 0.0034 91.6)",
+          "oklch(26% 0.0077 91.6)",
+          "oklch(38% 0.0113 91.6)",
+          "oklch(49% 0.0137 91.6)",
+          "oklch(61% 0.0127 91.6)",
+          "oklch(72% 0.0104 91.6)",
+          "oklch(84% 0.0063 91.6)",
+          "oklch(95% 0.0022 91.6)"
+        ]
+      },
+      "thumb": {
+        "role": "neutral",
+        "displayName": "thumb",
+        "canonical": "#AAA69B",
+        "tonalRamp": [
+          "oklch(15% 0.0041 90.3)",
+          "oklch(26% 0.0091 90.3)",
+          "oklch(38% 0.0135 90.3)",
+          "oklch(49% 0.0162 90.3)",
+          "oklch(61% 0.0151 90.3)",
+          "oklch(72% 0.0123 90.3)",
+          "oklch(84% 0.0075 90.3)",
+          "oklch(95% 0.0026 90.3)"
+        ]
+      },
+      "accent-hover": {
+        "role": "neutral",
+        "displayName": "accent-hover",
+        "canonical": "#963B1F",
+        "tonalRamp": [
+          "oklch(15% 0.0323 37.3)",
+          "oklch(26% 0.0724 37.3)",
+          "oklch(38% 0.1073 37.3)",
+          "oklch(49% 0.1293 37.3)",
+          "oklch(61% 0.1202 37.3)",
+          "oklch(72% 0.0982 37.3)",
+          "oklch(84% 0.0595 37.3)",
+          "oklch(95% 0.0207 37.3)"
+        ]
+      },
+      "search-border": {
+        "role": "neutral",
+        "displayName": "search-border",
+        "canonical": "#D8D6CC",
+        "tonalRamp": [
+          "oklch(15% 0.0034 97.5)",
+          "oklch(26% 0.0077 97.5)",
+          "oklch(38% 0.0114 97.5)",
+          "oklch(49% 0.0137 97.5)",
+          "oklch(61% 0.0128 97.5)",
+          "oklch(72% 0.0104 97.5)",
+          "oklch(84% 0.0063 97.5)",
+          "oklch(95% 0.0022 97.5)"
+        ]
+      },
+      "overlay-border": {
+        "role": "neutral",
+        "displayName": "overlay-border",
+        "canonical": "#DCD8CE",
+        "tonalRamp": [
+          "oklch(15% 0.0036 88.7)",
+          "oklch(26% 0.0080 88.7)",
+          "oklch(38% 0.0118 88.7)",
+          "oklch(49% 0.0142 88.7)",
+          "oklch(61% 0.0132 88.7)",
+          "oklch(72% 0.0108 88.7)",
+          "oklch(84% 0.0065 88.7)",
+          "oklch(95% 0.0023 88.7)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "body",
+        "purpose": "正文"
+      },
+      "label": {
+        "displayName": "label",
+        "purpose": "栏目"
+      },
+      "heading": {
+        "displayName": "heading",
+        "purpose": "弹窗标题"
+      },
+      "status": {
+        "displayName": "status",
+        "purpose": "状态栏"
+      },
+      "terminal": {
+        "displayName": "terminal",
+        "purpose": "终端"
+      }
+    },
+    "shadows": [
+      {
+        "name": "overlay",
+        "value": "0 2px 4px rgb(64 49 29 / 6%), 0 6px 16px rgb(64 49 29 / 8%)",
+        "purpose": "菜单和弹窗的建议起点"
+      }
+    ],
+    "motion": [
+      {
+        "name": "hover",
+        "value": "140ms"
+      },
+      {
+        "name": "tooltip",
+        "value": "500ms"
+      },
+      {
+        "name": "toast",
+        "value": "2000ms"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "hide-address",
+        "value": "218px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "连接",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "主要操作",
+      "html": "<button class=\"ds-button-primary\" type=\"button\">连接</button>",
+      "css": ".ds-button-primary{box-sizing:border-box;display:flex;align-items:center;gap:10px;justify-content:center;height:34px;width:auto;padding:0 14px;font:500 14px \"Segoe UI Variable\",\"Microsoft YaHei UI\",sans-serif;background:#A54726;color:#FFFEFA;border:1px solid #A54726;border-radius:6px;transition:background-color 140ms}.ds-button-primary:hover{background:#963B1F}.ds-button-primary:focus-visible{outline:1px solid #A54726;box-shadow:0 0 0 3px #F7E7DF}.ds-button-primary:active{background:#80351E}"
+    },
+    {
+      "name": "取消",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "退出弹窗",
+      "html": "<button class=\"ds-button-secondary\" type=\"button\">取消</button>",
+      "css": ".ds-button-secondary{box-sizing:border-box;display:flex;align-items:center;gap:10px;justify-content:center;height:34px;width:auto;padding:0 14px;font:500 14px \"Segoe UI Variable\",\"Microsoft YaHei UI\",sans-serif;background:#FFFEFA;color:#292824;border:1px solid #C7C3B9;border-radius:6px;transition:background-color 140ms}.ds-button-secondary:hover{background:#ECEAE3}.ds-button-secondary:focus-visible{outline:1px solid #A54726;box-shadow:0 0 0 3px #F7E7DF}.ds-button-secondary:active{filter:brightness(.96)}"
+    },
+    {
+      "name": "删除会话",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "确认删除保存项",
+      "html": "<button class=\"ds-button-danger\" type=\"button\">删除会话</button>",
+      "css": ".ds-button-danger{box-sizing:border-box;display:flex;align-items:center;gap:10px;justify-content:center;height:34px;width:auto;padding:0 14px;font:500 14px \"Segoe UI Variable\",\"Microsoft YaHei UI\",sans-serif;background:#B73D3D;color:#FFFEFA;border:1px solid #B73D3D;border-radius:6px;transition:background-color 140ms}.ds-button-danger:hover{border-color:#A54726}.ds-button-danger:focus-visible{outline:1px solid #A54726;box-shadow:0 0 0 3px #F7E7DF}.ds-button-danger:active{filter:brightness(.96)}"
+    },
+    {
+      "name": "主机名或 IP",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "输入目标地址",
+      "html": "<input class=\"ds-input\" aria-label=\"主机名或 IP\" value=\"192.168.1.1\">",
+      "css": ".ds-input{box-sizing:border-box;display:flex;align-items:center;gap:10px;justify-content:space-between;height:34px;width:233px;padding:0 14px;font:400 14px \"Segoe UI Variable\",\"Microsoft YaHei UI\",sans-serif;background:#FFFEFA;color:#292824;border:1px solid #C7C3B9;border-radius:6px;transition:background-color 140ms}.ds-input:hover{border-color:#A54726}.ds-input:focus-visible{outline:1px solid #A54726;box-shadow:0 0 0 3px #F7E7DF}.ds-input:active{filter:brightness(.96)}"
+    },
+    {
+      "name": "选中会话",
+      "kind": "nav",
+      "refersTo": "session-selected",
+      "description": "侧栏当前项",
+      "html": "<button class=\"ds-session-selected\" type=\"button\">FW1 <span>192.168.1.1</span></button>",
+      "css": ".ds-session-selected{box-sizing:border-box;display:flex;align-items:center;gap:10px;justify-content:space-between;height:32px;width:233px;padding:0 14px;font:400 14px \"Segoe UI Variable\",\"Microsoft YaHei UI\",sans-serif;background:#F7E7DF;color:#A54726;border:0;border-radius:5px;transition:background-color 140ms}.ds-session-selected:hover{border-color:#A54726}.ds-session-selected:focus-visible{outline:1px solid #A54726;box-shadow:0 0 0 3px #F7E7DF}.ds-session-selected:active{filter:brightness(.96)}.ds-session-selected span{font:13px Consolas,monospace;color:#6B6860}"
+    },
+    {
+      "name": "活动标签",
+      "kind": "nav",
+      "refersTo": "tab-active",
+      "description": "当前在线终端",
+      "html": "<button class=\"ds-tab-active\" type=\"button\"><span></span>FW1</button>",
+      "css": ".ds-tab-active{box-sizing:border-box;display:flex;align-items:center;gap:10px;justify-content:space-between;height:32px;width:136px;padding:0 14px;font:400 14px \"Segoe UI Variable\",\"Microsoft YaHei UI\",sans-serif;background:#FAF9F5;color:#292824;border:0;border-radius:0;transition:background-color 140ms}.ds-tab-active:hover{border-color:#A54726}.ds-tab-active:focus-visible{outline:1px solid #A54726;box-shadow:0 0 0 3px #F7E7DF}.ds-tab-active:active{filter:brightness(.96)}.ds-tab-active{justify-content:flex-start;border-top:2px solid #C96442}.ds-tab-active span{background:#287A59;height:8px;width:8px;border-radius:50%}"
+    }
+  ],
+  "narrative": {
+    "northStar": "ShellMind 连接版",
+    "overview": "用户切换设备时，第一眼要认出正在操作的设备，第二眼能找到光标和最近的输出。保留紧凑的桌面编辑器布局，用暖白底色、细分隔线和少量陶土色标明操作位置。终端占据连续、安静的阅读区。\n\n这是 Windows 桌面操作界面（Operate）。以 [W05 已连接](ShellMind-MVP/02-Screens/W05-Connected.png) 为日常工作的基准，用 W08 检查多标签密度。后续功能只改变所属区域，避免挤动标题栏、目录栏和终端的基准线。",
+    "keyCharacteristics": [
+      "猫形标志保留原稿，标题搜索沿全窗居中。",
+      "左栏先连接方式，后已保存会话，底部单独显示目录。",
+      "等宽标签、常规字重、紧凑行距。活动、悬停、键盘焦点和设备状态各有独立标识。"
+    ],
+    "rules": [
+      {
+        "name": "Color Role",
+        "body": "标志原色、活动线、实心按钮分属三个用途。保留 SVG 的原始填色，不全局替换为同一橙色。打开 W08，在线的标签都有连接指示，只有活动标签有陶土顶线。",
+        "section": "colors"
+      },
+      {
+        "name": "Alignment",
+        "body": "左下目录栏的线贯穿整个左面板，内容两端内缩 12。协议区与 Sessions 之间的短线才向内收。上下切换箭头与末级目录名在左，帮助、设置固定在右。悬停目录名显示完整路径。",
+        "section": "layout"
+      }
+    ],
+    "dos": [
+      "Do 在 100%、125%、150%、200% Windows 缩放下检查图标、单像素分隔线、中文输入候选窗和光标。按 [T12](docs/delivery.md#回归清单) 留存实机截图。",
+      "Do 在同一窗口测试折叠侧栏、218 px 临界宽度、长 IPv6 地址、同名设备、后台断线与标签溢出。",
+      "Do 用键盘走完搜索、打开、信任、取消和关闭。每步能看到焦点，危险确认默认取消。"
+    ],
+    "donts": [
+      "Don't 在搜索框内加入说明或 Ctrl+P，不恢复重复导航、无功能卡片或多余提示。",
+      "Don't 为每一栏添加独立阴影、圆角容器或大面积陶土色背景。",
+      "Don't 将整张设计图当作界面背景，或把示例终端输出、设备名和状态数字写死。"
+    ]
+  }
+}
