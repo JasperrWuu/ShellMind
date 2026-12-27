@@ -1,0 +1,14 @@
+/target/
+/frontend/node_modules/
+/frontend/dist/
+/src-tauri/gen/
+*.log
+*.tsbuildinfo
+/.local/
+*.db
+*.db-*
+*.rdp
+*.pem
+*.ppk
+.env
+.env.local

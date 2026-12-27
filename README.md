@@ -2,8 +2,39 @@
 
 ShellMind 是面向网络运维的 Windows 桌面终端。用户可以在多个设备之间切换、保留断线现场，并让工具在指定的会话之间对照信息。连接由本机 Rust 核心管理。
 
-**文档基线 1.0 · 连接版 MVP · 尚未开始编码**  
-本手册、[ShellMind 连接版外观规范](DESIGN.md)和六份专题文档共同作为开发依据。仓库目前只有文档与[离线设计稿](ShellMind-MVP/index.html)，没有可运行应用。下一步从 [M0 终端验证](docs/delivery.md#m0) 开始。
+**连接版 MVP · Windows 开发预览**
+
+从左栏选择连接方式，或用「新建连接」和标签栏加号选择协议。文本连接各自保留终端画面，右击标签可复制地址、断开或关闭。重连不回放上一条命令。
+
+| 入口 | 当前行为 |
+| --- | --- |
+| Terminal | Windows PowerShell 或 cmd。Ctrl+Shift+T 打开表单，留空起始目录使用用户主目录 |
+| SSH | 密码或本地私钥与可选口令。首次连接须通过可信渠道核对完整指纹，主机密钥变更时阻断 |
+| Telnet | 协议协商后在终端内登录。明文传输，仅在可信环境使用 |
+| Serial | 刷新系统串口，选择波特率、数据位、校验、停止位和流控制 |
+| RDP | 调用 Windows mstsc.exe，在独立窗口登录。ShellMind 仅报告启动结果 |
+
+勾选「保存为会话」后选择目录。双击保存项或按 Enter 打开，Ctrl+P 按名称或地址搜索。右键菜单可编辑、重命名、移动、复制地址或删除，删除不会断开正在运行的连接。点击左下角目录名返回根目录。
+
+配置和 SSH 信任记录存放在当前用户的应用本地数据目录下（默认 `%LOCALAPPDATA%\com.shellmind.desktop\shellmind.db`）。本地数据库含地址、用户名及可选私钥路径，不保存密码、口令或私钥正文。RDP 临时文件随外部客户端退出清理。当前版本未提供主机密钥轮换界面。
+
+## 本地运行
+
+需要 Windows x64、WebView2、MSVC C++ 生成工具与 Windows SDK、Rust stable MSVC 和 Node.js。以下命令分别在仓库根目录执行。
+
+```powershell
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run desktop
+```
+
+开发模式使用本地 Vite。构建独立应用时先退出测试窗口，再执行以下命令。产物位于 `target/release/ShellMind.exe`，使用系统 WebView2，无需启动 Vite。
+
+```powershell
+npm.cmd --prefix frontend run build
+cargo build --release --locked --features custom-protocol
+```
+
+运行 `cargo test --workspace --locked` 测试本地终端、回环 SSH/Telnet、串口枚举、RDP 参数与 SQLite。运行 `npm.cmd --prefix frontend test` 检查连接表单。验证范围见[开发与验收](docs/delivery.md)。开发依据包括[外观规范](DESIGN.md)、[离线图册](ShellMind-MVP/index.html)及以下六份专题文档。
 
 ## 从哪里开始
 
