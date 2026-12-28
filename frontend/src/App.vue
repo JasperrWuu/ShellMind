@@ -89,10 +89,7 @@ async function submit(p: Profile, secret: string, save: boolean) {
     }
   }
   if (!editing.value) {
-    if (p.config.kind === "RDP") {
-      await invoke("launch_rdp", { config: p.config });
-      notify("已启动 Windows 远程桌面");
-    } else if (t) {
+    if (t) {
       select(t);
       t.connect(secret, p);
     } else {
@@ -110,7 +107,8 @@ async function submit(p: Profile, secret: string, save: boolean) {
   reconnect.value = undefined;
 }
 function retry(t: Session) {
-  if (t.profile.config.kind === "SSH") connect("SSH", t.profile, t);
+  if (["SSH", "Telnet", "RDP"].includes(t.profile.config.kind))
+    connect(t.profile.config.kind, t.profile, t);
   else t.connect();
 }
 function profileMenu(e: MouseEvent, p: Profile) {
@@ -191,7 +189,7 @@ function show(action: string, t?: Session) {
   mode.value = action;
   error.value = "";
 
-  dialog.value?.showModal();
+  if (!dialog.value?.open) dialog.value?.showModal();
   nextTick(() =>
     dialog.value?.querySelector<HTMLButtonElement>(".cancel")?.focus(),
   );
@@ -229,6 +227,45 @@ watch(
         ?.focus();
   },
 );
+watch(
+  [tabs, current, mode, menu, form],
+  () => {
+    for (const t of tabs.value)
+      t.rdp.cover(
+        t !== current.value || !!mode.value || !!menu.value || !!form.value,
+      );
+  },
+  { flush: "post" },
+);
+watch(
+  () => {
+    const t = current.value;
+    return !!(
+      t &&
+      t.profile.config.kind === "RDP" &&
+      t.profile.config.fullscreen &&
+      live(t)
+    );
+  },
+  (active) => {
+    win.setFullscreen(active).catch(showError);
+  },
+);
+async function requestExit() {
+  if (busy.value || mode.value === "exit") return;
+  if (tabs.value.some(live)) {
+    show("exit");
+    return;
+  }
+  busy.value = true;
+  try {
+    await win.destroy();
+  } catch (e) {
+    showError(e);
+  } finally {
+    busy.value = false;
+  }
+}
 async function confirm() {
   if (busy.value) return;
   busy.value = true;
@@ -267,13 +304,17 @@ function drag(e: PointerEvent) {
 onMounted(() => {
   refresh().catch(showError);
   win.onCloseRequested((e) => {
-    if (tabs.value.some(live)) {
-      e.preventDefault();
-      show("exit");
-    }
+    e.preventDefault();
+    void requestExit();
   });
   window.addEventListener("keydown", (e) => {
     if (mode.value || form.value) return;
+    if (e.key === "F11" && current.value?.profile.config.kind === "RDP") {
+      e.preventDefault();
+      const c = current.value.profile.config;
+      c.fullscreen = !c.fullscreen;
+      return;
+    }
     if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") {
       e.preventDefault();
       connect("Terminal");
@@ -343,7 +384,7 @@ onMounted(() => {
         <Icon name="Minus" /></button
       ><button title="最大化或还原" @click="win.toggleMaximize()">
         <Icon name="Square" /></button
-      ><button class="quit" title="关闭窗口" @click="win.close()">
+      ><button class="quit" title="关闭窗口" @click="requestExit()">
         <Icon name="X" />
       </button>
     </header>
@@ -442,6 +483,7 @@ onMounted(() => {
             <div
               v-for="t in tabs"
               :key="t.id"
+              @auxclick.middle.prevent="askClose(t)"
               class="tab"
               :class="{ active: t === current }"
               @contextmenu.prevent="popup($event, t)"
@@ -454,7 +496,11 @@ onMounted(() => {
                   t.label
                 }}
               </button>
-              <button title="关闭标签" @click="askClose(t)">
+              <button
+                title="关闭标签"
+                :aria-label="`关闭 ${t.label}`"
+                @click.stop="askClose(t)"
+              >
                 <Icon name="X" />
               </button>
             </div>
@@ -473,7 +519,16 @@ onMounted(() => {
             <Icon name="Plus" />新建连接
           </button>
         </div>
-        <div v-for="t in tabs" :key="t.id" v-show="current === t" class="pane">
+        <div
+          v-for="t in tabs"
+          :key="t.id"
+          v-show="current === t"
+          class="pane"
+          :class="{
+            desktop: t.profile.config.kind === 'RDP',
+            connecting: t.state.status === '正在连接',
+          }"
+        >
           <div class="terminal" :ref="(el) => attach(el, t)" />
           <div
             v-if="t.state.challenge"
@@ -536,9 +591,13 @@ onMounted(() => {
             ><b :class="{ online: current.state.status === '已连接' }" />{{
               current.state.challenge ? "待验证" : current.state.status
             }}<span>{{ current.profile.config.kind }}</span
-            >{{ address(current.profile.config) }}<em>UTF-8</em
-            ><span
-              >{{ current.state.cols }} × {{ current.state.rows }}</span
+            >{{ address(current.profile.config)
+            }}<em v-if="current.profile.config.kind === 'RDP'">远程桌面</em
+            ><template v-else
+              ><em>UTF-8</em
+              ><span
+                >{{ current.state.cols }} × {{ current.state.rows }}</span
+              ></template
             ></template
           >
         </footer>

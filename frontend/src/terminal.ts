@@ -1,3 +1,5 @@
+import { scrollbar } from "./scrollbar";
+import { desktop } from "./rdp";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -54,9 +56,15 @@ export function session(initial: Profile) {
         if (dest.attempt === attempt) report(e);
       });
   }
-  const observer = new ResizeObserver(layout);
+  const rdp = desktop(host, id);
+  const observer = new ResizeObserver(() => {
+    layout();
+    rdp.update();
+  });
   observer.observe(host);
+  let removeRail: (() => void) | undefined;
   function mount() {
+    removeRail?.();
     term?.dispose();
     const x = new Terminal({
       fontFamily: typography.terminal.join(", "),
@@ -114,6 +122,20 @@ export function session(initial: Profile) {
     x.onBinary((data) => send(Uint8Array.from(data, (ch) => ch.charCodeAt(0))));
     x.attachCustomKeyEventHandler((e) => {
       if (
+        e.key === "Backspace" &&
+        !e.isComposing &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey
+      ) {
+        if (e.type === "keydown") {
+          e.preventDefault();
+          const del = ["SSH", "Terminal"].includes(profile.config.kind);
+          send(Uint8Array.of(del !== e.shiftKey ? 127 : 8));
+        }
+        return false;
+      }
+      if (
         e.type === "keydown" &&
         e.ctrlKey &&
         e.key.toLowerCase() === "c" &&
@@ -126,6 +148,7 @@ export function session(initial: Profile) {
       return !(e.ctrlKey && e.key.toLowerCase() === "p");
     });
     x.open(host);
+    removeRail = scrollbar(host, x);
     // xterm multiplies the font's measured cell height, not the CSS font size.
     const screen = host.querySelector<HTMLElement>(".xterm-screen");
     if (screen?.clientHeight) {
@@ -144,6 +167,19 @@ export function session(initial: Profile) {
     const dest = { session: id, attempt: ++attempt };
     state.status = "正在连接";
     state.error = "";
+    if (profile.config.kind === "RDP") {
+      opening = rdp
+        .start(dest.attempt, profile.config, secret, (value, error) => {
+          if (attempt !== dest.attempt || state.status === "正在断开") return;
+          state.status = value === 1 ? "已连接" : error ? "连接失败" : "已断开";
+          state.error = error || "";
+        })
+        .catch((e) => {
+          state.status = "连接失败";
+          report(e);
+        });
+      return;
+    }
     const channel = new Channel<Frame>();
     channel.onmessage = (f) => {
       if (attempt !== dest.attempt) return;
@@ -202,12 +238,16 @@ export function session(initial: Profile) {
   async function stop(remove: boolean) {
     await opening;
     state.status = "正在断开";
+    state.challenge = null;
     if (term) term.options.disableStdin = true;
+    if (profile.config.kind === "RDP") await rdp.close();
     if (registered) await invoke("stop", { target: target(), remove });
     state.status = "已断开";
+    state.challenge = null;
     if (remove) {
       attempt++;
       observer.disconnect();
+      removeRail?.();
       term?.dispose();
       host.remove();
     }
@@ -218,6 +258,7 @@ export function session(initial: Profile) {
       return label();
     },
     profile,
+    rdp,
     answer: async (challenge: Challenge, accept: boolean) => {
       if (state.challenge !== challenge) return;
       state.challenge = null;

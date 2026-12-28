@@ -17,6 +17,8 @@ pub enum Config {
         key: Option<String>,
     },
     Telnet {
+        #[serde(default)]
+        user: String,
         host: String,
         port: u16,
     },
@@ -56,6 +58,11 @@ pub fn canonical(host: &str) -> Result<String> {
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
+        if let Self::Telnet { user, .. } = self
+            && (user.chars().any(char::is_control) || user.len() > 256)
+        {
+            return Err("无效的 Telnet 用户名".into());
+        }
         match self {
             Self::Terminal { shell, .. } => {
                 if !matches!(shell.as_str(), "PowerShell" | "cmd") {
@@ -83,7 +90,7 @@ impl Config {
                 }
             }
             Self::SSH { host, port, .. }
-            | Self::Telnet { host, port }
+            | Self::Telnet { host, port, .. }
             | Self::RDP { host, port, .. } => {
                 canonical(host)?;
                 if *port == 0 {

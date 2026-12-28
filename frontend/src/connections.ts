@@ -10,7 +10,7 @@ type Network = { host: string; port: number };
 export type Config =
   | { kind: "Terminal"; shell: string; cwd: string }
   | ({ kind: "SSH"; user: string; key: string | null } & Network)
-  | ({ kind: "Telnet" } & Network)
+  | ({ kind: "Telnet"; user: string } & Network)
   | ({
       kind: "RDP";
       user: string;
@@ -46,7 +46,7 @@ export function defaults(kind: Kind, folder: number): Profile {
   const configs: Record<Kind, Config> = {
     Terminal: { kind: "Terminal", shell: "PowerShell", cwd: "" },
     SSH: { kind: "SSH", host: "", port: 22, user: "", key: null },
-    Telnet: { kind: "Telnet", host: "", port: 23 },
+    Telnet: { kind: "Telnet", user: "", host: "", port: 23 },
     RDP: {
       kind: "RDP",
       host: "",

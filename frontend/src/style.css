@@ -73,13 +73,22 @@ header img {
 }
 header > button {
   width: 49px;
+  -webkit-app-region: no-drag;
   height: 100%;
   border-radius: 0;
 }
 .toggle {
   margin-left: auto;
-  border-right: 1px solid var(--line);
-  height: 20px;
+  position: relative;
+  width: 66px;
+}
+.toggle::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  height: 16px;
+  width: 1px;
+  background: #d8d6cc;
 }
 header .quit:hover:enabled {
   background: var(--red);
@@ -191,25 +200,29 @@ nav > button {
   background: var(--paper);
 }
 .tab button:first-child {
-  padding-left: 10px;
-  gap: 6px;
+  padding-left: 12px;
   flex: 1;
   white-space: nowrap;
   justify-content: start;
-  font-size: 13px;
+  font-size: 14px;
   overflow: hidden;
 }
 .tab button:last-child {
   opacity: 0;
+  pointer-events: none;
+  color: var(--muted);
+  flex: none;
 }
 .tab:is(.active, :hover, :focus-within) button {
   opacity: 1;
+  pointer-events: auto;
 }
 .tab button:first-child:hover {
   background: none;
 }
-.tab button:last-child svg {
-  width: 14px;
+.tab button:last-child :is(i, svg) {
+  width: 15px;
+  height: 15px;
 }
 b {
   display: block;
@@ -319,14 +332,14 @@ dialog,
 dialog {
   color: inherit;
   width: 480px;
-  padding: 24px;
+  padding: 23px;
   border-radius: 12px;
 }
 dialog::backdrop {
   background: rgb(36 35 31 / 0.175);
 }
 h2 {
-  margin: 0 0 22px;
+  margin: -8px -14px 18px 0;
   font-size: 17px;
   font-weight: 500;
   gap: 10px;
@@ -379,7 +392,7 @@ select:focus,
 }
 .terminal {
   position: absolute;
-  inset: 20px 4px 10px 24px;
+  inset: 20px 0 10px 24px;
 }
 .screen,
 .xterm {
@@ -483,9 +496,94 @@ aside footer button:first-child {
 }
 .tab b {
   display: inline-block;
-  margin-right: 6px;
+  margin-right: 14px;
+  vertical-align: 2px;
 }
 article footer {
   overflow: hidden;
   white-space: nowrap;
+}
+button i {
+  pointer-events: none;
+}
+header > button :is(i, svg) {
+  width: 16px;
+  height: 16px;
+}
+header .toggle :is(i, svg),
+h2 > i,
+h2 > i svg {
+  width: 20px;
+  height: 20px;
+}
+.search :is(i, svg) {
+  width: 17px;
+  height: 17px;
+}
+h2 button {
+  color: var(--muted);
+}
+.desktop .terminal {
+  inset: 0;
+}
+.screen {
+  position: relative;
+}
+.xterm .xterm-scrollable-element > .scrollbar {
+  display: none !important;
+}
+.rail {
+  position: absolute;
+  right: 0;
+  top: -20px;
+  bottom: -10px;
+  width: 12px;
+  touch-action: none;
+  z-index: 1;
+}
+.rail > div {
+  margin: auto;
+  width: 6px;
+  border-radius: 3px;
+  background: var(--thumb);
+}
+.rail:hover > div,
+.rail.drag > div {
+  width: 8px;
+  border-radius: 4px;
+  background: #8b887e;
+}
+.rail.drag > div {
+  background: var(--muted);
+}
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  background: var(--thumb) padding-box;
+  border-radius: 6px;
+  min-height: 28px;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  border-width: 2px;
+  background-color: #8b887e;
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--muted);
+}
+.library,
+.results {
+  overflow-x: hidden;
+}
+dialog {
+  overflow-wrap: anywhere;
+}
+.desktop.connecting .terminal {
+  bottom: 76px;
+}
+.desktop .notice {
+  bottom: 12px;
 }

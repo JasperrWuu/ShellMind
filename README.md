@@ -10,13 +10,13 @@ ShellMind 是面向网络运维的 Windows 桌面终端。用户可以在多个�
 | --- | --- |
 | Terminal | Windows PowerShell 或 cmd。Ctrl+Shift+T 打开表单，留空起始目录使用用户主目录 |
 | SSH | 密码或本地私钥与可选口令。首次连接须通过可信渠道核对完整指纹，主机密钥变更时阻断 |
-| Telnet | 协议协商后在终端内登录。明文传输，仅在可信环境使用 |
+| Telnet | 可填用户名、密码，按提示各发送一次，也可在终端手动登录。明文传输，仅在可信环境使用 |
 | Serial | 刷新系统串口，选择波特率、数据位、校验、停止位和流控制 |
-| RDP | 调用 Windows mstsc.exe，在独立窗口登录。ShellMind 仅报告启动结果 |
+| RDP | 在应用标签中嵌入 Windows 原生远程桌面控件，可切换标签、全屏、断开和重连 |
 
 勾选「保存为会话」后选择目录。双击保存项或按 Enter 打开，Ctrl+P 按名称或地址搜索。右键菜单可编辑、重命名、移动、复制地址或删除，删除不会断开正在运行的连接。点击左下角目录名返回根目录。
 
-配置和 SSH 信任记录存放在当前用户的应用本地数据目录下（默认 `%LOCALAPPDATA%\com.shellmind.desktop\shellmind.db`）。本地数据库含地址、用户名及可选私钥路径，不保存密码、口令或私钥正文。RDP 临时文件随外部客户端退出清理。当前版本未提供主机密钥轮换界面。
+配置和 SSH 信任记录存放在当前用户的应用本地数据目录下（默认 `%LOCALAPPDATA%\com.shellmind.desktop\shellmind.db`）。本地数据库含地址、用户名及可选私钥路径，不保存密码、口令或私钥正文。连接表单中的密码和私钥口令明文可见，请留意屏幕共享。当前版本未提供主机密钥轮换界面。
 
 ## 本地运行
 
@@ -33,6 +33,10 @@ npm.cmd --prefix frontend run desktop
 npm.cmd --prefix frontend run build
 cargo build --release --locked --features custom-protocol
 ```
+
+退格键在本地终端、SSH 下默认发送 DEL，在 Telnet、串口下发送 BS。设备使用另一种约定时按 Shift+Backspace。
+
+Windows 构建使用 MSVC C++17 和 Windows SDK。内嵌桌面使用系统 mstscax.dll 和 atl.dll。在交互式 Windows 桌面运行 `cargo test -p shellmind-app create_and_release_control -- --ignored` 可离线验证控件。
 
 运行 `cargo test --workspace --locked` 测试本地终端、回环 SSH/Telnet、串口枚举、RDP 参数与 SQLite。运行 `npm.cmd --prefix frontend test` 检查连接表单。验证范围见[开发与验收](docs/delivery.md)。开发依据包括[外观规范](DESIGN.md)、[离线图册](ShellMind-MVP/index.html)及以下六份专题文档。
 

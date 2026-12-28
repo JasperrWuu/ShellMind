@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod connections;
+mod rdp;
 use connections::*;
 use serde::{Deserialize, Serialize};
 use shellmind_core::config::{Config, Store};
@@ -113,12 +114,15 @@ fn main() {
             create_folder,
             ports,
             choose_key,
-            launch_rdp
+            rdp::rdp_open,
+            rdp::rdp_view,
+            rdp::rdp_close
         ])
         .build(tauri::generate_context!())
         .expect("ShellMind startup failed")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                rdp::cleanup();
                 app.state::<Sessions>().shutdown()
             }
         });

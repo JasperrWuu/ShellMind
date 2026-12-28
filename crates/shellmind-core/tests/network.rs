@@ -153,6 +153,14 @@ fn telnet_loopback() {
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
+        stream.write_all(b"Username: ").unwrap();
+        let mut username = [0; 10];
+        stream.read_exact(&mut username).unwrap();
+        assert_eq!(&username, b"operator\r\n");
+        stream.write_all(b"Password: ").unwrap();
+        let mut password = [0; 11];
+        stream.read_exact(&mut password).unwrap();
+        assert_eq!(&password, b"test-only\r\n");
         stream.write_all(&[255, 251, 1, 65]).unwrap();
         let mut buf = [0; 6];
         stream.read_exact(&mut buf).unwrap();
@@ -167,14 +175,22 @@ fn telnet_loopback() {
         &sessions,
         t,
         Config::Telnet {
+            user: "operator".into(),
             host: "127.0.0.1".into(),
             port,
         },
         Store(Default::default()),
     );
     assert!(matches!(next(&rx), Event::Ready));
-    assert!(matches!(next(&rx),Event::Bytes(1,b) if b==[65]));
-    sessions.ack(t, 1).unwrap();
+    let mut output = vec![];
+    while !output.ends_with(b"A") {
+        let Event::Bytes(seq, b) = next(&rx) else {
+            panic!()
+        };
+        output.extend(b);
+        sessions.ack(t, seq).unwrap();
+    }
+    assert_eq!(output, b"Username: Password: A");
     sessions.input(t, 1, vec![66, 13]).unwrap();
     server.join().unwrap();
     sessions.stop(t, true).unwrap();

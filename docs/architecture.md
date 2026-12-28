@@ -19,7 +19,7 @@ flowchart TD
     Driver --> IO["ConPTY / SSH / Telnet / Serial"]
     API --> Store["配置与信任记录"]
     Driver --> Store
-    Bridge --> RDP["Windows 远程桌面启动器"]
+    Bridge --> RDP["Windows 内嵌远程桌面控件"]
 ```
 
 箭头表示调用或依赖。桌面入口为核心注入输出通道和视图快照接口的实现，测试注入替身。事件和字节可沿相反方向返回。依赖关系不能反转成核心主动引用 Tauri 或 Vue。
@@ -85,9 +85,9 @@ ShellMind/
 | SSH · 候选 russh | 主机可信、身份验证成功、远端 PTY 与交互 shell 均成功 | 校验、认证、保活、窗口变化分别测试。不能把 TCP 连通视为已登录 |
 | Telnet · Tokio TCP | 传输已建立，协议处理可用 | 处理跨块 IAC、转义、选项协商与换行，协商支持后再发尺寸。登录结果由用户判断 |
 | Serial · 候选 tokio-serial | 端口打开且参数已应用 | 无远端窗口调整。验证忙、热拔插、流控制和超量输入 |
-| RDP · mstsc.exe | 仅知道客户端是否成功启动 | 单独的启动请求，不创建文本会话，不支持快照、发送、终端重连或会话订阅 |
+| RDP · mstscax.dll | 根据控件连接状态更新图形标签 | Rust 在主线程管理每次连接的原生子窗口。切换标签或打开菜单时隐藏，恢复时按物理像素定位。图形会话不提供文本快照和命令发送 |
 
-协议实现只暴露支持的操作。普通读写、取消和关闭共用约定，SSH 信任挑战、串口枚举、RDP 启动各自有明确入口。Telnet 协商参考 [RFC 854](https://www.rfc-editor.org/rfc/rfc854)，SSH 接入先验证 [russh 客户端回调](https://docs.rs/russh/latest/russh/client/trait.Handler.html)。
+协议实现只暴露支持的操作。普通读写、取消和关闭共用约定，SSH 信任挑战、串口枚举、RDP 控件管理各自有明确入口。Telnet 协商参考 [RFC 854](https://www.rfc-editor.org/rfc/rfc854)，SSH 接入先验证 [russh 客户端回调](https://docs.rs/russh/latest/russh/client/trait.Handler.html)。
 
 ## 演进边界
 

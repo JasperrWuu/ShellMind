@@ -36,13 +36,13 @@ it("keeps SSH secrets separate from the saved profile", async () => {
   expect(secret).toBe("test-only");
   expect(JSON.stringify(profile)).not.toContain(secret);
   expect(profile.config.port).toBe(22);
-  expect(w.get("input[type=password]").element.value).toBe("");
+  expect(w.get("input[data-secret]").element.value).toBe("");
 });
 it("resets secret when changing SSH authentication", async () => {
   const { w } = form("SSH");
-  await w.get("input[type=password]").setValue("test-only");
+  await w.get("input[data-secret]").setValue("test-only");
   await w.get("select").setValue("key");
-  expect(w.get("input[type=password]").element.value).toBe("");
+  expect(w.get("input[data-secret]").element.value).toBe("");
   expect(w.text()).toContain("私钥文件");
 });
 it("supports cmd", async () => {
@@ -56,11 +56,11 @@ it("warns for plaintext Telnet", () => {
   expect(w.text()).toContain("明文");
   expect(w.get("input[type=number]").element.value).toBe("23");
 });
-it("uses Windows credentials for RDP", async () => {
+it("supports full-screen RDP", async () => {
   const { w } = form("RDP");
   await w.get("input[type=checkbox]").setValue(true);
   expect(w.get("select").element.disabled).toBe(true);
-  expect(w.find("input[type=password]").exists()).toBe(false);
+  expect(w.get("input[data-secret]").element.type).toBe("text");
 });
 it("can refresh empty serial list", async () => {
   vi.mocked(invoke).mockResolvedValueOnce([]).mockResolvedValueOnce(["COM9"]);
@@ -72,3 +72,16 @@ it("can refresh empty serial list", async () => {
   await w.get("form").trigger("submit");
   expect(submit.mock.calls[0][0].config.device).toBe("COM9");
 });
+it.each(["SSH", "Telnet", "RDP"] as const)(
+  "shows %s password only during entry",
+  async (kind) => {
+    const { w, submit } = form(kind);
+    const secret = w.get("input[data-secret]");
+    expect(secret.element.type).toBe("text");
+    await secret.setValue("demo-only");
+    await w.get("form").trigger("submit");
+    expect(submit.mock.calls[0][1]).toBe("demo-only");
+    expect(JSON.stringify(submit.mock.calls[0][0])).not.toContain("demo-only");
+    expect(secret.element.value).toBe("");
+  },
+);

@@ -6,6 +6,17 @@ fn normal_exit_drains_last_output() {
     check_exit("PowerShell", b"Write-Output ('SM_DONE_' + (7*9)); exit\r");
 }
 #[test]
+fn powershell_backspace() {
+    check_exit(
+        "PowerShell",
+        b"Write-Output ('SM_DONE_' + (7*90\x7f)); exit\r",
+    );
+}
+#[test]
+fn cmd_backspace() {
+    check_exit("cmd", b"echo SM_DONE_^6X\x7f3 & exit\r");
+}
+#[test]
 fn cmd_exit() {
     check_exit("cmd", b"echo SM_DONE_^63 & exit\r");
 }
@@ -56,7 +67,7 @@ fn check_exit(shell: &str, command: &[u8]) {
             }
         }
     }
-    assert!(output.contains("SM_DONE_63"));
+    assert!(output.contains("SM_DONE_63"), "{output:?}");
     sessions.stop(t, true).unwrap();
 }
 

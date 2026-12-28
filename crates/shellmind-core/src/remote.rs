@@ -173,12 +173,18 @@ impl Connection {
                 user,
                 key,
             } => self.ssh(host, port, user, key, secret).await,
-            Config::Telnet { host, port } => {
+            Config::Telnet { host, port, user } => {
+                if secret.chars().any(char::is_control) {
+                    return Err("Telnet 密码不能含控制字符".into());
+                }
                 let tcp = timeout(LIMIT, TcpStream::connect((host.as_str(), port)))
                     .await
                     .map_err(|_| "Telnet 连接超时")?
                     .map_err(|_| "Telnet 连接失败，请检查地址和端口")?;
-                Ok(Transport::Tcp(tcp, Telnet::new(self.size)))
+                Ok(Transport::Tcp(
+                    tcp,
+                    Telnet::new(self.size).login(user, secret),
+                ))
             }
             Config::Serial {
                 device,
@@ -237,6 +243,7 @@ impl Connection {
             }
             tokio::select! {
             _=tick.tick()=>{
+            if let Transport::Tcp(_,t)=&mut io{t.expire_login()}
             for _ in 0..32{
             let Ok(a)=self.rx.try_recv() else{break};
             match a{

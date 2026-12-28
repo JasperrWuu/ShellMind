@@ -39,9 +39,11 @@
 
 实施时核对 [Tauri 权限与自定义命令](https://v2.tauri.app/security/capabilities/) 和 [xterm.js 终端数据安全](https://xtermjs.org/docs/guides/security/)。应用自身的授权检查不能依赖按钮是否可见。
 
-## RDP 启动与残留文件
+## 内嵌 RDP 和一次性登录
 
-工程默认使用 [mstsc.exe](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/mstsc)。固定尺寸和全屏按系统客户端支持的参数传递。“跟随窗口”先按外部客户端默认窗口模式处理，不能承诺随 ShellMind 窗口同步缩放。用户名等参数需通过 [RDP 属性](https://learn.microsoft.com/en-us/azure/virtual-desktop/rdp-properties)适配时，仅写当前用户可访问的临时 .rdp 文件，按允许的字段生成，拒绝换行注入，绝不写密码。待客户端读取后清理，异常退出后的清理仅限本应用登记的残留文件。交付前在目标 Windows 版本验证用户名、IPv6、分辨率和临时文件生命周期。
+远程桌面使用进程内 Windows 控件，登录时由 Rust 通过原生接口传递凭据。禁用剪贴板和驱动器重定向，不创建临时 .rdp 文件。跟随窗口模式使用初始视口尺寸，后续窗口大小变化时按比例缩放画面。
+
+应用表单明文显示密码和口令，屏幕共享时需注意。Telnet 连接开始后 30 秒内识别常见登录提示，每项最多发送一次，手动输入后停止自动发送。Telnet 本身无传输加密，远端也可能回显输入。
 
 ## 可诊断性
 

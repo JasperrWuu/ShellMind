@@ -1,0 +1,148 @@
+//! Each control lives on the main STA, keyed by a single connection attempt.
+use shellmind_core::{Result, config::Config};
+use std::{cell::RefCell, collections::HashMap, ffi::c_void, ptr::null_mut};
+use tauri::WebviewWindow;
+
+unsafe extern "C" {
+    fn sm_create(parent: *mut c_void, out: *mut *mut c_void) -> i32;
+    fn sm_connect(
+        d: *mut c_void,
+        server: *const u16,
+        port: i32,
+        domain: *const u16,
+        user: *const u16,
+        password: *const u16,
+        w: i32,
+        h: i32,
+    ) -> i32;
+    fn sm_state(d: *mut c_void) -> i32;
+    fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32);
+    fn sm_release(d: *mut c_void);
+    #[cfg(test)]
+    fn sm_probe() -> i32;
+}
+struct Desktop(*mut c_void);
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        unsafe { sm_release(self.0) }
+    }
+}
+type Target = (u32, u32);
+thread_local! {static DESKTOPS:RefCell<HashMap<Target,Desktop>>=RefCell::new(HashMap::new());}
+pub fn cleanup() {
+    DESKTOPS.with(|map| map.borrow_mut().clear())
+}
+fn check(code: i32) -> Result<()> {
+    if code < 0 {
+        Err(format!(
+            "无法打开内嵌远程桌面，请检查 Windows RDP 控件 (0x{code:08X})"
+        ))
+    } else {
+        Ok(())
+    }
+}
+async fn ui<T: Send + 'static>(
+    w: WebviewWindow,
+    op: impl FnOnce(WebviewWindow) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let (tx, rx) = tauri::async_runtime::channel(1);
+    let handle = w.clone();
+    w.run_on_main_thread(move || {
+        let _ = tx.try_send(op(handle));
+    })
+    .map_err(|_| "窗口不可用")?;
+    let mut rx = rx;
+    rx.recv().await.ok_or("远程桌面已关闭")?
+}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+#[tauri::command]
+pub async fn rdp_open(
+    window: WebviewWindow,
+    target: Target,
+    config: Config,
+    secret: String,
+    size: (i32, i32),
+) -> Result<()> {
+    config.validate()?;
+    let Config::RDP {
+        host,
+        user,
+        port,
+        resolution,
+        ..
+    } = config
+    else {
+        return Err("需要远程桌面配置".into());
+    };
+    if secret.contains('\0') {
+        return Err("密码包含无效字符".into());
+    }
+    ui(window, move |win| {
+        if DESKTOPS
+            .with(|map| map.borrow().keys().any(|t| t.0 == target.0) || map.borrow().len() >= 32)
+        {
+            return Err("远程桌面仍在运行".into());
+        }
+        let parent = win.hwnd().map_err(|_| "无法获取主窗口")?;
+        let (width, height) = resolution
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+            .unwrap_or(size);
+        let (domain, login) = user.split_once('\\').unwrap_or(("", &user));
+        let mut raw = null_mut();
+        // sm_create returns a unique owner on success. No pointers cross the IPC boundary.
+        unsafe { check(sm_create(parent.0, &mut raw))? };
+        let d = Desktop(raw);
+        let mut password = wide(&secret);
+        let code = unsafe {
+            sm_connect(
+                d.0,
+                wide(&host).as_ptr(),
+                port.into(),
+                wide(domain).as_ptr(),
+                wide(login).as_ptr(),
+                password.as_ptr(),
+                width.clamp(640, 8192),
+                height.clamp(480, 8192),
+            )
+        };
+        password.fill(0);
+        check(code)?;
+        DESKTOPS.with(|map| map.borrow_mut().insert(target, d));
+        Ok(())
+    })
+    .await
+}
+#[tauri::command]
+pub async fn rdp_view(
+    window: WebviewWindow,
+    target: Target,
+    rect: Option<[i32; 4]>,
+) -> Result<i32> {
+    ui(window, move |_| {
+        DESKTOPS.with(|map| {
+            let map = map.borrow();
+            let d = map.get(&target).ok_or("远程桌面已关闭")?;
+            if let Some([x, y, w, h]) = rect {
+                unsafe { sm_rect(d.0, x, y, w, h) }
+            }
+            Ok(unsafe { sm_state(d.0) })
+        })
+    })
+    .await
+}
+#[tauri::command]
+pub async fn rdp_close(window: WebviewWindow, target: Target) -> Result<()> {
+    ui(window, move |_| {
+        DESKTOPS.with(|map| map.borrow_mut().remove(&target));
+        Ok(())
+    })
+    .await
+}
+#[test]
+#[ignore = "needs Windows interactive desktop with mstscax"]
+fn create_and_release_control() {
+    check(unsafe { sm_probe() }).unwrap()
+}

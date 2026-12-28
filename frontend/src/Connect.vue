@@ -76,7 +76,7 @@ async function submit() {
             : c.kind === "Terminal"
               ? "打开本地终端"
               : "新建 " + c.kind + " 连接"
-        }}<button type="button" title="关闭" @click="cancel">
+        }}<button type="button" title="关闭" :disabled="busy" @click="cancel">
           <Icon name="X" />
         </button>
       </h2>
@@ -153,16 +153,40 @@ async function submit() {
               max="65535"
           /></label>
         </div>
-        <p v-if="c.kind === 'Telnet'" class="warn">
-          Telnet 明文传输，仅用于可信实验环境。
-        </p>
+        <template v-if="c.kind === 'Telnet'">
+          <div class="fields">
+            <label
+              >用户名（可选）<Icon name="UserRound" /><input
+                v-model.trim="c.user"
+                autocomplete="off"
+                spellcheck="false"
+            /></label>
+            <label v-if="!edit"
+              >密码（可选）<input
+                v-model="secret"
+                data-secret
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+            /></label>
+          </div>
+          <p class="warn">
+            <Icon name="TriangleAlert" />
+            Telnet 明文传输。识别到登录提示时发送一次，留空可手动登录。
+          </p></template
+        >
         <template v-else-if="c.kind === 'SSH'">
           <div class="fields">
             <label
-              >用户名<input v-model.trim="c.user" required autocomplete="off"
+              >用户名<Icon name="UserRound" /><input
+                v-model.trim="c.user"
+                required
+                autocomplete="off"
             /></label>
             <label
-              >身份验证<select
+              >身份验证<Icon
+                :name="c.key === null ? 'KeyRound' : 'FileKey'"
+              /><select
                 :value="c.key === null ? 'password' : 'key'"
                 @change="
                   c.key =
@@ -186,14 +210,19 @@ async function submit() {
             >{{ c.key === null ? "密码" : "私钥口令（可选）"
             }}<input
               v-model="secret"
-              type="password"
-              autocomplete="new-password"
+              type="text"
+              data-secret
+              spellcheck="false"
+              autocomplete="off"
               :required="c.key === null"
           /></label>
         </template>
         <template v-else>
           <div class="fields">
-            <label>用户名<input v-model.trim="c.user" required /></label
+            <label
+              >用户名<Icon name="UserRound" /><input
+                v-model.trim="c.user"
+                required /></label
             ><label
               >分辨率<select v-model="c.resolution" :disabled="c.fullscreen">
                 <option value="auto">跟随窗口</option>
@@ -213,7 +242,14 @@ async function submit() {
           <label class="check"
             ><input type="checkbox" v-model="c.fullscreen" />全屏</label
           >
-          <p>凭据由 Windows 远程桌面窗口处理。</p>
+          <label v-if="!edit"
+            >密码<input
+              v-model="secret"
+              type="text"
+              data-secret
+              autocomplete="off"
+              spellcheck="false"
+          /></label>
         </template>
       </template>
       <label class="check save" v-if="!p.id"
@@ -223,7 +259,7 @@ async function submit() {
         <label
           >会话名称<input v-model="p.name" required maxlength="100" /></label
         ><label
-          >保存位置<select v-model="p.folder">
+          >保存位置<Icon name="Folder" /><select v-model="p.folder">
             <option v-for="f in catalog.folders" :value="f[0]">
               {{ pathOf(catalog, f[0]) }}
             </option>
@@ -232,7 +268,8 @@ async function submit() {
       </div>
       <p role="alert" v-if="error">{{ error }}</p>
       <div class="actions">
-        <small v-if="c.kind === 'SSH'">不保存密码或私钥口令</small
+        <small v-if="['SSH', 'Telnet', 'RDP'].includes(c.kind)"
+          >不保存密码或私钥口令</small
         ><button class="cancel" type="button" :disabled="busy" @click="cancel">
           取消</button
         ><button
@@ -295,8 +332,97 @@ small {
 }
 .warn {
   color: var(--warn);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  background: var(--warnBg);
+  border-radius: 6px;
+  font-size: 13px;
 }
 .primary:disabled {
   background: var(--disabled);
+}
+
+label {
+  position: relative;
+  font:
+    500 13px/18px "Segoe UI Variable",
+    "Microsoft YaHei UI",
+    sans-serif;
+}
+label input,
+label select {
+  font-size: 14px;
+  font-weight: 400;
+  margin-top: 7px;
+}
+label > i {
+  position: absolute;
+  bottom: 9px;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+label > i,
+label > i :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+label > i + input,
+label > i + select {
+  padding-left: 34px;
+}
+select {
+  appearance: none;
+  background: url("../../ShellMind-MVP/03-Assets/Icons/ChevronDown.svg") right
+    10px center/16px no-repeat;
+  padding-right: 30px;
+  text-overflow: ellipsis;
+}
+.check {
+  font-size: 14px;
+  font-weight: 400;
+  gap: 8px;
+}
+.check input {
+  appearance: none;
+  border-radius: 3px;
+  padding: 0;
+}
+.check input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.check input:checked:after {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: var(--white);
+  mask: url("../../ShellMind-MVP/03-Assets/Icons/Check.svg") center/14px
+    no-repeat;
+}
+h2 {
+  margin-bottom: 27px;
+  gap: 11px;
+}
+.fields,
+label {
+  margin-block: 17px;
+}
+.save {
+  margin-top: 23px;
+  margin-bottom: 21px;
+}
+.actions {
+  margin-top: 31px;
+  padding-top: 21px;
+}
+.actions .primary {
+  min-width: 82px;
+}
+small {
+  font-size: 13px;
 }
 </style>
