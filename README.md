@@ -54,7 +54,7 @@ cargo build --release --locked --features custom-protocol
 
 ShellMind 先检查 `%ProgramFiles%\PowerShell\7\pwsh.exe`，再检查 PATH 中的绝对目录。程序不附带 PowerShell 运行时。可用 `$PSVersionTable.PSVersion` 查看当前版本。PowerShell 的命令、参数、字符串、错误和目录颜色会跟随终端配色，切换方案无需重连。
 
-RDP 画面获得焦点后，Win+R 等组合键交给远程桌面处理。打开新建连接或设置时，弹窗外仍能看到桌面，远程输入暂时停用。
+RDP 画面获得焦点后，Win+R 等组合键交给远程桌面处理。打开新建连接或设置时，背景会变暗，远程画面停在打开弹窗时的那一帧。连接保持在线，关闭弹窗后恢复实时画面和输入。
 
 退格键在本地终端、SSH 下默认发送 DEL，在 Telnet、串口下发送 BS。设备使用另一种约定时按 Shift+Backspace。
 

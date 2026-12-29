@@ -2,13 +2,15 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type { Config } from "./connections";
 
-// Native child windows sit above WebView2. Leave a hole for floating menus
-// while the rest of the remote desktop remains visible at its original size.
+// Menus cut into the live native surface. Dialogs use an in-memory frame
+// underneath the browser's normal backdrop, shadows and antialiased corners.
+type Overlay = HTMLElement | "modal" | null;
+
 export function desktop(host: HTMLElement, id: number) {
   let target: [number, number] | undefined;
-  let overlay: HTMLElement | null = null;
+  let overlay: Overlay = null;
   let observer: ResizeObserver | undefined;
-  let dropdownObserver: MutationObserver | undefined;
+  let preview: HTMLCanvasElement | undefined;
   let covered = false,
     timer = 0;
   let refresh: ((poll?: boolean) => void) | undefined;
@@ -25,37 +27,47 @@ export function desktop(host: HTMLElement, id: number) {
     ];
   }
   function placement(bounds?: number[]) {
+    if (overlay === "modal") return { rect: [0, 0, 0, 0], modal: true };
     const rect = covered ? null : (bounds ?? hostBounds());
     if (!rect?.[2] || !rect[3]) return { rect: [0, 0, 0, 0] };
     const [x, y] = rect;
     if (!overlay) return { rect };
-    function cutout(el: HTMLElement | null) {
-      if (!el) return;
-      const box = el.getBoundingClientRect();
-      if (!box.width || !box.height) return;
-      const radius =
-        parseFloat(getComputedStyle(el).borderBottomLeftRadius) || 0;
-      return [
+    const box = overlay.getBoundingClientRect();
+    if (!box.width || !box.height) return { rect };
+    const radius =
+      parseFloat(getComputedStyle(overlay).borderBottomLeftRadius) || 0;
+    return {
+      rect,
+      clip: [
         Math.floor(box.left * devicePixelRatio) - x,
         Math.floor(box.top * devicePixelRatio) - y,
         Math.ceil(box.right * devicePixelRatio) - x,
         Math.ceil(box.bottom * devicePixelRatio) - y,
         Math.round(radius * devicePixelRatio),
-      ];
-    }
-    const clip = cutout(overlay);
-    if (overlay instanceof HTMLDialogElement)
-      return {
-        rect,
-        clip,
-        modal: true,
-        popup: cutout(overlay.querySelector(".locations")),
-      };
-    return { rect, clip };
+      ],
+    };
+  }
+  function clearPreview() {
+    preview?.remove();
+    preview = undefined;
+  }
+  function showPreview(frame: ArrayBuffer) {
+    const header = new DataView(frame);
+    const width = header.getUint32(4, true);
+    const height = header.getUint32(8, true);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const pixels = new Uint8ClampedArray(frame, 12);
+    context.putImageData(new ImageData(pixels, width, height), 0, 0);
+    clearPreview();
+    preview = canvas;
+    host.append(canvas);
   }
   function detachOverlay() {
     observer?.disconnect();
-    dropdownObserver?.disconnect();
     overlay = null;
   }
   function update() {
@@ -65,6 +77,7 @@ export function desktop(host: HTMLElement, id: number) {
     const old = target;
     target = undefined;
     detachOverlay();
+    clearPreview();
     clearTimeout(timer);
     refresh = undefined;
     if (old) await invoke("rdp_close", { target: old });
@@ -115,11 +128,26 @@ export function desktop(host: HTMLElement, id: number) {
       clearTimeout(timer);
       checking = true;
       try {
-        const value = await invoke<number>("rdp_view", {
+        const result = await invoke<number | ArrayBuffer>("rdp_view", {
           target: dest,
           ...view,
         });
         if (target !== dest) return;
+        // Only the transition from visible to modal returns pixels. Subsequent
+        // status polls leave the same preview in place, even for nested dialogs.
+        if (overlay !== "modal") clearPreview();
+        else if (result instanceof ArrayBuffer) {
+          try {
+            showPreview(result);
+          } catch {
+            // A failed canvas allocation must not tear down a live connection.
+            clearPreview();
+          }
+        }
+        const value =
+          typeof result === "number"
+            ? result
+            : new DataView(result).getInt32(0, true);
         if (value === 1) {
           if (!online) status(value);
           online = true;
@@ -160,24 +188,15 @@ export function desktop(host: HTMLElement, id: number) {
     start,
     close,
     update,
-    cover(value: boolean, menu: HTMLElement | null = null) {
+    cover(value: boolean, menu: Overlay = null) {
       covered = value;
       const next = covered ? null : menu;
       if (next !== overlay) {
         detachOverlay();
         overlay = next;
-        if (overlay) {
+        if (overlay && overlay !== "modal") {
           observer ??= new ResizeObserver(update);
           observer.observe(overlay);
-          if (overlay instanceof HTMLDialogElement) {
-            dropdownObserver ??= new MutationObserver(update);
-            dropdownObserver.observe(overlay, {
-              childList: true,
-              subtree: true,
-              attributes: true,
-              attributeFilter: ["style"],
-            });
-          }
         }
       }
       update();

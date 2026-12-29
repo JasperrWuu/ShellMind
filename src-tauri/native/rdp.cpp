@@ -40,7 +40,7 @@ struct DisplaySize {
 // Only called from the owning Win32 UI thread. Never expose COM to the webview.
 struct Desktop {
     HWND hwnd = nullptr;
-    std::array<int,10> cutouts{};
+    std::array<int,5> cutout{};
     SIZE clipSize{};
     DisplaySize display;
     ComPtr<IUnknown> host;
@@ -77,16 +77,13 @@ extern "C" HRESULT sm_create(HWND parent, Desktop** out) {
     if (!attach) return E_NOINTERFACE;
     CHECK(CoCreateInstance(rdp::CLSID_MsRdpClient10NotSafeForScripting,nullptr,
               CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&d->client)));
-    // Wry fills the entire client area. Its paint region must exclude the
-    // RDP sibling above it, including after WebView2 repaints or resizes.
+    // Keep Wry's paint area intact under Tauri's transparent resize handles.
+    // WebView2 already clips siblings, so put the control beside it inside
+    // Wry instead of applying WS_CLIPSIBLINGS to the whole browser container.
     HWND web = FindWindowExW(parent,nullptr,L"WRY_WEBVIEW",nullptr);
-    if (web) {
-        LONG style = GetWindowLongW(web,GWL_STYLE);
-        if (!(style & WS_CLIPSIBLINGS) &&
-            !SetWindowLongW(web,GWL_STYLE,style | WS_CLIPSIBLINGS)) return E_FAIL;
-    }
+    if (!web) return E_HANDLE;
     d->hwnd = CreateWindowExW(0,L"STATIC",L"",WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                            0,0,800,600,parent,nullptr,GetModuleHandleW(nullptr),nullptr);
+                            0,0,800,600,web,nullptr,GetModuleHandleW(nullptr),nullptr);
     if (!d->hwnd) return E_FAIL;
     CHECK(attach(d->client.Get(),d->hwnd,&d->host));
     *out = d.release();
@@ -134,26 +131,18 @@ extern "C" int sm_state(Desktop* d) {
     return status;
 }
 
-// Subtract the dialog and any dropdown separately. A bounding rectangle
-// would blank the remote pixels between them.
-static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip,const int* popup) {
-    std::array<int,10> next{};
+// Only non-modal menus use a native cutout.
+static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip) {
+    std::array<int,5> next{};
     if (clip) std::copy_n(clip,5,next.begin());
-    if (popup) std::copy_n(popup,5,next.begin()+5);
-    if (next==d->cutouts && ((!clip && !popup) || (d->clipSize.cx==w && d->clipSize.cy==h)))
+    if (next==d->cutout && (!clip || (d->clipSize.cx==w && d->clipSize.cy==h)))
         return S_OK;
-    RECT bounds{0,0,w,h};
+    RECT bounds{0,0,w,h}, menu{next[0],next[1],next[2],next[3]}, overlap{};
     HRGN region = nullptr;
-    for (auto box : {clip,popup}) {
-        if (!box) continue;
-        RECT menu{box[0],box[1],box[2],box[3]}, overlap{};
-        if (!IntersectRect(&overlap,&bounds,&menu)) continue;
-        if (menu.right == LONG_MAX || menu.bottom == LONG_MAX) {
-            if (region) DeleteObject(region);
-            return E_INVALIDARG;
-        }
-        if (!region) region = CreateRectRgnIndirect(&bounds);
-        int r = std::clamp(box[4],0,128);
+    if (IntersectRect(&overlap,&bounds,&menu)) {
+        if (menu.right == LONG_MAX || menu.bottom == LONG_MAX) return E_INVALIDARG;
+        region = CreateRectRgnIndirect(&bounds);
+        int r = std::clamp(next[4],0,128);
         HRGN hole = r ? CreateRoundRectRgn(menu.left,menu.top,menu.right+1,menu.bottom+1,2*r,2*r)
                       : CreateRectRgnIndirect(&menu);
         bool ok = region && hole && CombineRgn(region,region,hole,RGN_DIFF)!=ERROR;
@@ -167,29 +156,76 @@ static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip,const int* popup)
         if (region) DeleteObject(region);
         return E_FAIL;
     }
-    d->cutouts = next;
+    d->cutout = next;
     d->clipSize = {w,h};
     return S_OK;
 }
 
-extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = nullptr,
-                           const int* popup = nullptr,bool modal = false) {
+// One frame per modal, from this control's client area only. The browser
+// composites the dialog, shadow and ::backdrop together over the frame.
+using FrameVisitor = void (*)(int,int,const BYTE*,void*);
+extern "C" void sm_preview(Desktop* d,FrameVisitor visit,void* context) {
+    RECT rect{};
+    HWND host = d->hwnd;
+    if (!(GetWindowLongW(host,GWL_STYLE) & WS_VISIBLE) ||
+        !GetClientRect(host,&rect)) return;
+    if (rect.right<=0 || rect.bottom<=0) return;
+    // A connection can be opened directly from the + menu.
+    if (d->cutout != std::array<int,5>{}) {
+        if (FAILED(clipMenu(d,rect.right,rect.bottom,nullptr))) return;
+        RedrawWindow(host,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+    }
+    // Bound transient bitmap and IPC memory on very large or spanned displays.
+    int w = rect.right, h = rect.bottom;
+    while (w>8192 || h>8192 || w*h>4096*2160) {
+        w = std::max(1,w/2);
+        h = std::max(1,h/2);
+    }
+    // Omit DCX_CLIPCHILDREN so the ActiveX surface is included.
+    HDC source = GetDCEx(host,nullptr,DCX_CACHE);
+    if (!source) return;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(source,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    HDC buffer = CreateCompatibleDC(source);
+    HGDIOBJ old = buffer && bitmap ? SelectObject(buffer,bitmap) : nullptr;
+    if (old && (w!=rect.right || h!=rect.bottom)) {
+        SetStretchBltMode(buffer,HALFTONE);
+        SetBrushOrgEx(buffer,0,0,nullptr);
+    }
+    if (old && StretchBlt(buffer,0,0,w,h,source,0,0,rect.right,rect.bottom,SRCCOPY) && GdiFlush()) {
+        auto rgba = static_cast<BYTE*>(bits);
+        for (int i=0; i<w*h*4; i+=4) {
+            std::swap(rgba[i],rgba[i+2]);
+            rgba[i+3] = 255;
+        }
+        visit(w,h,rgba,context);
+    }
+    if (old) SelectObject(buffer,old);
+    if (buffer) DeleteDC(buffer);
+    if (bitmap) DeleteObject(bitmap);
+    ReleaseDC(host,source);
+}
+
+extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = nullptr) {
     HWND host = d->hwnd;
     if (!IsWindow(host)) return E_HANDLE;
     bool shown = (GetWindowLongW(host,GWL_STYLE) & WS_VISIBLE) != 0;
-    if (modal || w<=0 || h<=0) {
-        // Disabling a parent HWND does not remove keyboard focus from a
-        // focused ActiveX child. Hand it back only if this desktop owns it.
+    if (w<=0 || h<=0) {
+        // Wry's container would focus its first child (currently RDP).
+        // Its top-level focus handler moves focus to the WebView2 controller.
         HWND focus = GetFocus();
         if (focus && (focus==host || IsChild(host,focus)))
-            SetFocus(FindWindowExW(GetParent(host),nullptr,L"WRY_WEBVIEW",nullptr));
-    }
-    if (w<=0 || h<=0) {
+            SetFocus(GetAncestor(host,GA_ROOT));
         if (shown) ShowWindow(host,SW_HIDE);
         return S_OK;
     }
-    CHECK(clipMenu(d,w,h,clip,popup));
-    if (!!IsWindowEnabled(host) == modal) EnableWindow(host,!modal);
+    CHECK(clipMenu(d,w,h,clip));
     d->display.resize(w,h,GetTickCount64());
     // Polling also repairs z-order changes without repainting stable frames.
     RECT current{};
@@ -226,15 +262,29 @@ extern "C" HRESULT sm_probe(HWND parent){
         if (FAILED(d->client->get_SecuredSettings2(&secured)) || !secured ||
             FAILED(secured->get_KeyboardHookMode(&hook)) || hook!=1) result=E_FAIL;
         HWND web = FindWindowExW(parent,nullptr,L"WRY_WEBVIEW",nullptr);
-        if (!web || !(GetWindowLongW(web,GWL_STYLE) & WS_CLIPSIBLINGS)) result=E_FAIL;
+        HWND browser = GetWindow(web,GW_CHILD);
+        if (!web || GetParent(d->hwnd)!=web || (GetWindowLongW(web,GWL_STYLE) & WS_CLIPSIBLINGS) ||
+            !browser || !(GetWindowLongW(browser,GWL_STYLE) & WS_CLIPSIBLINGS)) result=E_FAIL;
+        if (FAILED(sm_rect(d,20,40,640,480))) result=E_FAIL;
+        ShowWindow(parent,SW_SHOWNOACTIVATE);
         RECT frame{}, view{};
         for (BOOL active : {FALSE,TRUE}) {
             SendMessageW(parent,WM_NCACTIVATE,active,0);
             SendMessageW(parent,WM_NCPAINT,1,0);
             if (!GetWindowRect(parent,&frame) || !GetWindowRect(web,&view) ||
                 !EqualRect(&frame,&view)) result=E_FAIL;
+            // Equal rectangles alone miss the four strips clipped out by
+            // TAURI_DRAG_RESIZE_BORDERS. Check the actual paintable region.
+            HWND renderer = browser;
+            while (HWND child = GetWindow(renderer,GW_CHILD)) renderer = child;
+            HDC dc = GetDC(renderer);
+            RECT bounds{};
+            if (!dc || !GetClientRect(renderer,&bounds) ||
+                !PtVisible(dc,0,bounds.bottom/2) || !PtVisible(dc,bounds.right-1,bounds.bottom/2) ||
+                !PtVisible(dc,bounds.right/2,0) || !PtVisible(dc,bounds.right/2,bounds.bottom-1) ||
+                PtVisible(dc,50,60)) result=E_FAIL;
+            if (dc) ReleaseDC(renderer,dc);
         }
-        if (FAILED(sm_rect(d,20,40,640,480))) result=E_FAIL;
         int menu[] = {30,-20,520,200,9};
         if (FAILED(sm_rect(d,20,40,640,480,menu))) result=E_FAIL;
         HRGN hit = CreateRectRgn(0,0,0,0);
@@ -248,22 +298,31 @@ extern "C" HRESULT sm_probe(HWND parent){
             GetWindowRgn(d->hwnd,hit)==ERROR || !PtInRegion(hit,424,6) ||
             PtInRegion(hit,500,80) || !PtInRegion(hit,260,199) ||
             !(GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
-        int dialog[] = {80,80,360,340,12};
         // Simulate a modal opening while the embedded control still owns focus.
         HWND surface = GetWindow(d->hwnd,GW_CHILD);
         SetFocus(surface);
         if (!surface || !IsChild(d->hwnd,GetFocus())) result=E_FAIL;
-        if (FAILED(sm_rect(d,20,40,640,480,dialog,addMenu,true)) ||
-            GetWindowRgn(d->hwnd,hit)==ERROR || PtInRegion(hit,100,100) ||
-            PtInRegion(hit,500,80) || !PtInRegion(hit,395,100) || IsWindowEnabled(d->hwnd))
-            result=E_FAIL;
-        if (GetFocus()!=web && !IsChild(web,GetFocus())) result=E_FAIL;
-        // During a transition only the floating dropdown may still have a box.
-        if (FAILED(sm_rect(d,20,40,640,480,nullptr,addMenu,true)) ||
-            FAILED(sm_rect(d,20,40,720,510,nullptr,addMenu,true)) ||
-            GetWindowRgn(d->hwnd,hit)==ERROR || PtInRegion(hit,500,80) ||
-            !PtInRegion(hit,710,500)) result=E_FAIL;
-        if (FAILED(sm_rect(d,20,40,720,510,menu)) || !IsWindowEnabled(d->hwnd) ||
+        sm_preview(d,[](int,int,const BYTE*,void*){},nullptr);
+        if (GetWindowRgn(d->hwnd,hit)!=ERROR) result=E_FAIL;
+        // Check the actual child pixels after the menu has been repainted.
+        HDC dc = GetDC(surface);
+        if (SetPixel(dc,10,10,RGB(222,123,45))==CLR_INVALID) result=E_FAIL;
+        ReleaseDC(surface,dc);
+        bool captured = false;
+        auto sample = [](int w,int h,const BYTE* pixels,void* flag) {
+            if (w!=640 || h!=480) return;
+            const BYTE* pixel = pixels+4*(10*w+10);
+            *static_cast<bool*>(flag) = pixel[0]==222 && pixel[1]==123 && pixel[2]==45 && pixel[3]==255;
+        };
+        sm_preview(d,sample,&captured);
+        if (!captured) result=E_FAIL;
+        if (FAILED(sm_rect(d,0,0,0,0)) || IsChild(d->hwnd,GetFocus()) ||
+            (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
+        if (GetFocus()!=browser && !IsChild(browser,GetFocus())) result=E_FAIL;
+        captured = false;
+        sm_preview(d,sample,&captured);
+        if (captured) result=E_FAIL;
+        if (FAILED(sm_rect(d,20,40,720,510,menu)) ||
             GetWindowRgn(d->hwnd,hit)==ERROR || !PtInRegion(hit,710,500)) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510)) || GetWindowRgn(d->hwnd,hit)!=ERROR)
             result=E_FAIL;
@@ -272,8 +331,8 @@ extern "C" HRESULT sm_probe(HWND parent){
         if (FAILED(sm_rect(d,0,0,0,0)) || IsChild(d->hwnd,GetFocus()) ||
             (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510))) result=E_FAIL;
-        SetWindowPos(web,HWND_TOP,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE);
-        if (FAILED(sm_rect(d,20,40,720,510)) || GetTopWindow(parent)!=d->hwnd)
+        SetWindowPos(browser,HWND_TOP,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE);
+        if (FAILED(sm_rect(d,20,40,720,510)) || GetTopWindow(web)!=d->hwnd)
             result=E_FAIL;
         RECT rect{};
         surface = GetWindow(d->hwnd,GW_CHILD);
@@ -281,6 +340,7 @@ extern "C" HRESULT sm_probe(HWND parent){
             !GetClientRect(surface,&rect) || rect.right!=720 || rect.bottom!=510)
             result=E_FAIL;
         sm_release(d);
+        ShowWindow(parent,SW_HIDE);
     }
     return result;
 }

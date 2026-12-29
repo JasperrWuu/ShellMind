@@ -4,7 +4,7 @@ use shellmind_core::{
     config::{Config, Repository, SavedLogin},
 };
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, ptr::null_mut};
-use tauri::WebviewWindow;
+use tauri::{WebviewWindow, ipc::InvokeResponseBody};
 
 unsafe extern "C" {
     fn sm_create(parent: *mut c_void, out: *mut *mut c_void) -> i32;
@@ -20,16 +20,12 @@ unsafe extern "C" {
         follow_window: bool,
     ) -> i32;
     fn sm_state(d: *mut c_void) -> i32;
-    fn sm_rect(
+    fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32, clip: *const i32) -> i32;
+    fn sm_preview(
         d: *mut c_void,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        clip: *const i32,
-        popup: *const i32,
-        modal: bool,
-    ) -> i32;
+        visit: unsafe extern "C" fn(i32, i32, *const u8, *mut c_void),
+        context: *mut c_void,
+    );
     fn sm_release(d: *mut c_void);
     #[cfg(test)]
     fn sm_probe(parent: *mut c_void) -> i32;
@@ -40,20 +36,29 @@ unsafe extern "C" {
 type MenuClip = [i32; 5];
 struct Desktop(*mut c_void);
 impl Desktop {
-    fn place(
-        &self,
-        [x, y, w, h]: [i32; 4],
-        clip: Option<MenuClip>,
-        popup: Option<MenuClip>,
-        modal: bool,
-    ) -> Result<()> {
+    fn place(&self, [x, y, w, h]: [i32; 4], clip: Option<MenuClip>) -> Result<()> {
         let region = clip.as_ref().map_or(std::ptr::null(), |r| r.as_ptr());
-        let nested = popup.as_ref().map_or(std::ptr::null(), |r| r.as_ptr());
-        let code = unsafe { sm_rect(self.0, x, y, w, h, region, nested, modal) };
+        let code = unsafe { sm_rect(self.0, x, y, w, h, region) };
         if code < 0 {
             return Err(format!("无法显示远程桌面窗口 (0x{code:08X})"));
         }
         Ok(())
+    }
+
+    fn preview(&self) -> Vec<u8> {
+        // The native bitmap only lives for this synchronous callback.
+        unsafe extern "C" fn copy(w: i32, h: i32, rgba: *const u8, context: *mut c_void) {
+            let frame = unsafe { &mut *context.cast::<Vec<u8>>() };
+            let len = w as usize * h as usize * 4;
+            frame.reserve_exact(12 + len);
+            frame.extend_from_slice(&[0; 4]); // connection state, filled after hiding
+            frame.extend_from_slice(&w.to_le_bytes());
+            frame.extend_from_slice(&h.to_le_bytes());
+            frame.extend_from_slice(unsafe { std::slice::from_raw_parts(rgba, len) });
+        }
+        let mut frame = Vec::new();
+        unsafe { sm_preview(self.0, copy, std::ptr::from_mut(&mut frame).cast()) };
+        frame
     }
 }
 impl Drop for Desktop {
@@ -103,8 +108,6 @@ pub async fn rdp_open(
     size: (i32, i32),
     rect: [i32; 4],
     clip: Option<MenuClip>,
-    popup: Option<MenuClip>,
-    modal: Option<bool>,
 ) -> Result<()> {
     config.validate()?;
     let secret = crate::connections::login_secret(&store, &config, secret, saved).await?;
@@ -137,7 +140,7 @@ pub async fn rdp_open(
         // sm_create returns a unique owner on success. No pointers cross the IPC boundary.
         unsafe { check(sm_create(parent.0, &mut raw))? };
         let d = Desktop(raw);
-        d.place(rect, clip, popup, modal.unwrap_or(false))?;
+        d.place(rect, clip)?;
         let mut password = wide(&secret);
         let code = unsafe {
             sm_connect(
@@ -166,15 +169,24 @@ pub async fn rdp_view(
     target: Target,
     rect: [i32; 4],
     clip: Option<MenuClip>,
-    popup: Option<MenuClip>,
     modal: Option<bool>,
-) -> Result<i32> {
+) -> Result<InvokeResponseBody> {
     ui(window, move |_| {
         DESKTOPS.with(|map| {
             let map = map.borrow();
             let d = map.get(&target).ok_or("远程桌面已关闭")?;
-            d.place(rect, clip, popup, modal.unwrap_or(false))?;
-            Ok(unsafe { sm_state(d.0) })
+            let mut frame = Vec::new();
+            if modal == Some(true) && rect == [0; 4] {
+                frame = d.preview();
+            }
+            d.place(rect, clip)?;
+            let state = unsafe { sm_state(d.0) };
+            if frame.is_empty() {
+                Ok(InvokeResponseBody::Json(state.to_string()))
+            } else {
+                frame[..4].copy_from_slice(&state.to_le_bytes());
+                Ok(InvokeResponseBody::Raw(frame))
+            }
         })
     })
     .await

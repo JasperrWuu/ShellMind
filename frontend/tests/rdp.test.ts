@@ -133,25 +133,29 @@ it("keeps the RDP pane at full size and only excludes the search results", async
   }
 });
 
-it("keeps a dialog and its outlying dropdown visible over a disabled live RDP surface", async () => {
+it("shows one frame beneath the entire modal stack and restores live RDP at the latest size", async () => {
+  vi.useFakeTimers();
+  const putImageData = vi.fn();
+  const context = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue({ putImageData } as unknown as CanvasRenderingContext2D);
   vi.stubGlobal(
-    "ResizeObserver",
+    "ImageData",
     class {
-      observe() {}
-      disconnect() {}
+      constructor(
+        public data: Uint8ClampedArray,
+        public width: number,
+        public height: number,
+      ) {}
     },
   );
   vi.stubGlobal("devicePixelRatio", 1.25);
   const host = document.createElement("div");
   host.getBoundingClientRect = () => new DOMRect(258, 78, 801.2, 600);
-  const dialog = document.createElement("dialog");
-  dialog.getBoundingClientRect = () => new DOMRect(300, 120, 480, 400);
-  const popup = document.createElement("div");
-  popup.className = "locations";
-  popup.getBoundingClientRect = () => new DOMRect(530, 410, 240, 200);
   const rdp = desktop(host, 10);
+  const status = vi.fn();
   try {
-    await rdp.start(1, config, null, vi.fn());
+    await rdp.start(1, config, null, status);
     expect(invoke).toHaveBeenLastCalledWith(
       "rdp_open",
       expect.objectContaining({
@@ -159,26 +163,70 @@ it("keeps a dialog and its outlying dropdown visible over a disabled live RDP su
         size: [1001, 750],
       }),
     );
-    rdp.cover(false, dialog);
-    await Promise.resolve();
-    dialog.append(popup);
-    await Promise.resolve();
+    const frame = new ArrayBuffer(20);
+    new Int32Array(frame, 0, 3).set([1, 2, 1]);
+    const pixels = new Uint8ClampedArray(frame, 12);
+    pixels.set([32, 60, 90, 255, 10, 30, 50, 255]);
+    vi.mocked(invoke).mockResolvedValueOnce(frame);
+    rdp.cover(false, "modal");
     await Promise.resolve();
     expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
       target: [10, 1],
-      rect: [323, 98, 1001, 750],
-      clip: [52, 52, 652, 552, 0],
-      popup: [339, 414, 640, 665, 0],
+      rect: [0, 0, 0, 0],
       modal: true,
     });
+    expect(status).toHaveBeenCalledWith(1);
+    expect(putImageData).toHaveBeenCalledWith(
+      { data: pixels, width: 2, height: 1 },
+      0,
+      0,
+    );
+    const canvas = host.querySelector("canvas");
+    expect(canvas).toBeTruthy();
+    host.getBoundingClientRect = () => new DOMRect(258, 78, 900, 600);
+    rdp.cover(false, "modal");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(host.querySelector("canvas")).toBe(canvas);
+    expect(putImageData).toHaveBeenCalledOnce();
     rdp.cover(false);
     await Promise.resolve();
+    expect(host.querySelector("canvas")).toBeNull();
     expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
       target: [10, 1],
-      rect: [323, 98, 1001, 750],
+      rect: [323, 98, 1125, 750],
     });
   } finally {
     await rdp.close();
+    context.mockRestore();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
+  }
+});
+
+it("ignores a late preview after the dialog closes and keeps polling the live control", async () => {
+  const host = document.createElement("div");
+  host.getBoundingClientRect = () => new DOMRect(0, 78, 800, 600);
+  const rdp = desktop(host, 11);
+  const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext");
+  try {
+    await rdp.start(1, config, null, vi.fn());
+    let finish!: (frame: ArrayBuffer) => void;
+    vi.mocked(invoke).mockReturnValueOnce(
+      new Promise<ArrayBuffer>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    rdp.cover(false, "modal");
+    rdp.cover(false);
+    finish(new Int32Array([1, 1, 1, -1]).buffer);
+    await Promise.resolve();
+    expect(context).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
+      target: [11, 1],
+      rect: [0, 78, 800, 600],
+    });
+  } finally {
+    context.mockRestore();
+    await rdp.close();
   }
 });

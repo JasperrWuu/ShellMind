@@ -318,7 +318,6 @@ const side = ref(true),
   width = ref(258),
   search = ref(""),
   error = ref("");
-const root = ref<HTMLElement>();
 const dialog = ref<HTMLDialogElement>(),
   results = ref<HTMLElement>(),
   popupMenu = ref<HTMLElement>(),
@@ -441,18 +440,12 @@ watch(
 watch(
   [tabs, current, mode, menu, form, settings],
   () => {
-    // The compact exit confirmation can open over a larger, centered dialog.
-    // Preserve the larger cutout so native RDP cannot paint over either one.
     const overlay =
-      form.value || settings.value
-        ? root.value?.querySelector<HTMLDialogElement>(
-            "dialog.connect, dialog.appearance",
-          )
-        : mode.value
-          ? dialog.value
-          : menu.value === "find"
-            ? results.value
-            : popupMenu.value;
+      form.value || settings.value || mode.value
+        ? "modal"
+        : menu.value === "find"
+          ? results.value
+          : popupMenu.value;
     for (const t of tabs.value)
       if (t.profile.config.kind === "RDP")
         t.rdp.cover(t !== current.value, overlay ?? null);
@@ -638,7 +631,6 @@ function shortcut(e: KeyboardEvent) {
 </script>
 <template>
   <div
-    ref="root"
     class="window"
     @contextmenu.prevent
     @pointerdown="menu = ''"

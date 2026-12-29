@@ -18,7 +18,9 @@ vi.mock("@tauri-apps/api/window", () => {
   return { getCurrentWindow: () => win };
 });
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn().mockResolvedValue({ folders: [], profiles: [] }),
+  invoke: vi.fn(async (command: string) =>
+    command === "rdp_view" ? 1 : { folders: [], profiles: [] },
+  ),
 }));
 const stop = vi.fn().mockResolvedValue(undefined);
 const cover = vi.fn(),
@@ -330,19 +332,22 @@ it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P"
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   await flushPromises();
   expect(cover).toHaveBeenLastCalledWith(false, null);
-  await w.get("section button").trigger("click");
-  await flushPromises();
-  expect(cover).toHaveBeenLastCalledWith(
-    false,
-    w.get("dialog.connect").element,
-  );
+  for (const protocol of ["Telnet", "SSH"]) {
+    await w.get('nav [title="新建连接"]').trigger("click");
+    await w
+      .findAll(".menu button")
+      .find((b) => b.text() === protocol)!
+      .trigger("click");
+    await flushPromises();
+    expect(w.get("dialog.connect[open]").text()).toContain(protocol);
+    expect(cover).toHaveBeenLastCalledWith(false, "modal");
+    if (protocol === "Telnet") await w.get(".connect .cancel").trigger("click");
+  }
   await w.get(".quit").trigger("click");
   expect(w.get("dialog.confirmation[open]").text()).toContain("退出");
-  expect(cover).toHaveBeenLastCalledWith(
-    false,
-    w.get("dialog.connect").element,
-  );
+  expect(cover).toHaveBeenLastCalledWith(false, "modal");
   await w.get(".confirmation .cancel").trigger("click");
+  expect(cover).toHaveBeenLastCalledWith(false, "modal");
   await w.get(".connect .cancel").trigger("click");
   expect(cover).toHaveBeenLastCalledWith(false, null);
   vi.stubGlobal("navigator", {
