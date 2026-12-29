@@ -126,7 +126,17 @@ article {
   min-width: 0;
 }
 aside {
+  flex: none;
+  width: var(--sidebar-width);
   border-right: 1px solid var(--line);
+}
+aside[inert] {
+  margin-left: calc(-1 * var(--sidebar-width));
+}
+@media (prefers-reduced-motion: no-preference) {
+  aside {
+    transition: margin-left 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
 }
 .title {
   padding-left: 19px;
@@ -208,6 +218,12 @@ nav > button {
   overflow: hidden;
 }
 .tab button:last-child {
+  border: 5px solid transparent;
+  border-radius: 9px;
+  transition:
+    opacity 120ms,
+    background 120ms,
+    color 120ms;
   opacity: 0;
   pointer-events: none;
   color: var(--muted);
@@ -217,8 +233,12 @@ nav > button {
   opacity: 1;
   pointer-events: auto;
 }
-.tab button:first-child:hover {
+.tab button:first-child:hover:enabled {
   background: none;
+}
+.tab button:last-child:hover:enabled {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 9%, transparent) padding-box;
 }
 .tab button:last-child :is(i, svg) {
   width: 15px;
@@ -390,9 +410,13 @@ select:focus,
   flex: 1;
   min-height: 0;
 }
-.terminal {
+.terminal-host {
   position: absolute;
-  inset: 20px 0 10px 24px;
+  inset: 8px 0 8px 12px;
+  overflow: hidden;
+}
+.terminal-host .xterm-viewport {
+  background-color: var(--paper);
 }
 .screen,
 .xterm {
@@ -523,7 +547,7 @@ h2 > i svg {
 h2 button {
   color: var(--muted);
 }
-.desktop .terminal {
+.desktop .terminal-host {
   inset: 0;
 }
 .screen {
@@ -535,8 +559,8 @@ h2 button {
 .rail {
   position: absolute;
   right: 0;
-  top: -20px;
-  bottom: -10px;
+  top: 0;
+  bottom: 0;
   width: 12px;
   touch-action: none;
   z-index: 1;
@@ -581,7 +605,7 @@ h2 button {
 dialog {
   overflow-wrap: anywhere;
 }
-.desktop.connecting .terminal {
+.desktop.connecting .terminal-host {
   bottom: 76px;
 }
 .desktop .notice {

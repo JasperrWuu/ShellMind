@@ -43,6 +43,14 @@ extern "C" HRESULT sm_create(HWND parent, Desktop** out) {
     if (!attach) return E_NOINTERFACE;
     CHECK(CoCreateInstance(rdp::CLSID_MsRdpClient10NotSafeForScripting,nullptr,
               CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&d->client)));
+    // Wry fills the entire client area. Its paint region must exclude the
+    // RDP sibling above it, including after WebView2 repaints or resizes.
+    HWND web = FindWindowExW(parent,nullptr,L"WRY_WEBVIEW",nullptr);
+    if (web) {
+        LONG style = GetWindowLongW(web,GWL_STYLE);
+        if (!(style & WS_CLIPSIBLINGS) &&
+            !SetWindowLongW(web,GWL_STYLE,style | WS_CLIPSIBLINGS)) return E_FAIL;
+    }
     d->hwnd = CreateWindowExW(0,L"STATIC",L"",WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                             0,0,800,600,parent,nullptr,GetModuleHandleW(nullptr),nullptr);
     if (!d->hwnd) return E_FAIL;
@@ -81,24 +89,48 @@ extern "C" int sm_state(Desktop* d) {
     short status = 0;
     return SUCCEEDED(d->client->get_Connected(&status)) ? status : -1;
 }
-extern "C" void sm_rect(Desktop* d,int x,int y,int w,int h) {
-    if (w<=0 || h<=0) { ShowWindow(d->hwnd,SW_HIDE); return; }
-    SetWindowPos(d->hwnd,HWND_TOP,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h) {
+    HWND host = d->hwnd;
+    if (!IsWindow(host)) return E_HANDLE;
+    bool shown = (GetWindowLongW(host,GWL_STYLE) & WS_VISIBLE) != 0;
+    if (w<=0 || h<=0) {
+        if (shown) ShowWindow(host,SW_HIDE);
+        return S_OK;
+    }
+    // Polling also repairs z-order changes without repainting stable frames.
+    RECT current{};
+    if (shown && !GetWindow(host,GW_HWNDPREV) && GetWindowRect(host,&current)) {
+        MapWindowPoints(nullptr,GetParent(host),reinterpret_cast<POINT*>(&current),2);
+        if (current.left==x && current.top==y &&
+            current.right-x==w && current.bottom-y==h) return S_OK;
+    }
+    if (!SetWindowPos(host,HWND_TOP,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW))
+        return E_FAIL;
+    RedrawWindow(host,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    return S_OK;
 }
 extern "C" void sm_release(Desktop* d) { delete d; }
 
-extern "C" HRESULT sm_probe(){
-    HWND parent = CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,800,600,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+extern "C" HRESULT sm_probe(HWND parent){
     Desktop* d = nullptr;
     HRESULT result = sm_create(parent,&d);
     if (d) {
         result = configure(d,L"localhost",3389,L"domain",L"user",L"test-only",1280,720);
-        sm_rect(d,0,0,640,480);
-        RECT rect = {};
-        if (!GetClientRect(d->hwnd,&rect) || rect.right!=640 || rect.bottom!=480) result=E_FAIL;
-        sm_rect(d,0,0,0,0);
+        HWND web = FindWindowExW(parent,nullptr,L"WRY_WEBVIEW",nullptr);
+        if (!web || !(GetWindowLongW(web,GWL_STYLE) & WS_CLIPSIBLINGS)) result=E_FAIL;
+        if (FAILED(sm_rect(d,20,40,640,480))) result=E_FAIL;
+        if (FAILED(sm_rect(d,0,0,0,0)) ||
+            (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
+        if (FAILED(sm_rect(d,20,40,720,510))) result=E_FAIL;
+        SetWindowPos(web,HWND_TOP,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE);
+        if (FAILED(sm_rect(d,20,40,720,510)) || GetTopWindow(parent)!=d->hwnd)
+            result=E_FAIL;
+        RECT rect{};
+        HWND surface = GetWindow(d->hwnd,GW_CHILD);
+        if (!surface || !(GetWindowLongW(surface,GWL_STYLE) & WS_VISIBLE) ||
+            !GetClientRect(surface,&rect) || rect.right!=720 || rect.bottom!=510)
+            result=E_FAIL;
         sm_release(d);
     }
-    DestroyWindow(parent);
     return result;
 }

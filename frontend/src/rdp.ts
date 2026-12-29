@@ -9,15 +9,16 @@ export function desktop(host: HTMLElement, id: number) {
     last = "",
     timer = 0,
     checking = false;
+  function bounds(r = host.getBoundingClientRect()) {
+    return covered || !r.width || !r.height
+      ? [0, 0, 0, 0]
+      : [r.left, r.top, r.width, r.height].map((v) =>
+          Math.round(v * devicePixelRatio),
+        );
+  }
   function update() {
     if (!target) return;
-    const r = host.getBoundingClientRect();
-    const rect =
-      covered || !r.width || !r.height
-        ? [0, 0, 0, 0]
-        : [r.left, r.top, r.width, r.height].map((v) =>
-            Math.round(v * devicePixelRatio),
-          );
+    const rect = bounds();
     const key = rect.join(",");
     if (last === key) return;
     last = key;
@@ -45,6 +46,7 @@ export function desktop(host: HTMLElement, id: number) {
       target: dest,
       config: { ...c, resolution: c.fullscreen ? "auto" : c.resolution },
       secret,
+      rect: bounds(b),
       size: [
         Math.round(b.width * devicePixelRatio),
         Math.round(b.height * devicePixelRatio),
@@ -60,7 +62,7 @@ export function desktop(host: HTMLElement, id: number) {
       try {
         const value = await invoke<number>("rdp_view", {
           target: dest,
-          rect: null,
+          rect: bounds(),
         });
         if (target !== dest) return;
         if (value === 1) {

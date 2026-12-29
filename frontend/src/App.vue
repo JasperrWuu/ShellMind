@@ -47,7 +47,7 @@ function focusFolder() {
 }
 async function newFolder() {
   try {
-    folder.value = await invoke<number>("create_folder", {
+    await invoke("create_folder", {
       parent: folder.value,
       name: folderName.value,
     });
@@ -377,7 +377,12 @@ onMounted(() => {
           <p v-if="!matches.length">没有匹配的会话</p>
         </div>
       </div>
-      <button class="toggle" title="切换连接栏" @click="side = !side">
+      <button
+        class="toggle"
+        title="切换连接栏"
+        :aria-expanded="side"
+        @click="side = !side"
+      >
         <Icon name="PanelLeftClose" />
       </button>
       <button title="最小化" @click="win.minimize()">
@@ -389,7 +394,10 @@ onMounted(() => {
       </button>
     </header>
     <main>
-      <aside v-if="side" :style="{ width: width + 'px' }">
+      <aside
+        :inert="side ? undefined : true"
+        :style="{ '--sidebar-width': width + 'px' }"
+      >
         <div class="title">Connections</div>
         <section>
           <button
@@ -529,7 +537,7 @@ onMounted(() => {
             connecting: t.state.status === '正在连接',
           }"
         >
-          <div class="terminal" :ref="(el) => attach(el, t)" />
+          <div class="terminal-host" :ref="(el) => attach(el, t)" />
           <div
             v-if="t.state.challenge"
             class="trust"

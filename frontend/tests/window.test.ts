@@ -40,6 +40,40 @@ beforeAll(() => {
   };
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
+it("shows new folders in their parent until explicitly opened", async () => {
+  const w = mount(App);
+  await flushPromises();
+  const folders: [number, number, string][] = [];
+  for (const [parent, name] of [
+    [1, "Servers"],
+    [2, "Local"],
+  ] as const) {
+    await w.get('[title="新建文件夹"]').trigger("click");
+    await w.get(".foldername").setValue(name);
+    folders.push([parent + 1, parent, name]);
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(parent + 1)
+      .mockResolvedValueOnce({ folders: [...folders], profiles: [] });
+    await w.get(".library form").trigger("submit");
+    await flushPromises();
+    expect(invoke).toHaveBeenCalledWith("create_folder", { parent, name });
+    const child = w.get(".library button:last-of-type");
+    expect(child.text()).toBe(name);
+    await child.trigger("click");
+    expect(w.get(".library button").text()).toBe("上一级");
+  }
+  w.unmount();
+});
+it("retains the sidebar and disables interaction while collapsed", async () => {
+  const w = mount(App);
+  const sidebar = w.get("aside").element;
+  await w.get(".toggle").trigger("click");
+  expect(w.get("aside[inert]").element).toBe(sidebar);
+  await w.get(".toggle").trigger("click");
+  expect(w.get("aside").element).toBe(sidebar);
+  expect(w.find("aside[inert]").exists()).toBe(false);
+  w.unmount();
+});
 it("keeps close actions scoped to the dialog, tab and window", async () => {
   const w = mount(App);
   await flushPromises();
@@ -91,6 +125,10 @@ it("hides native desktop during dialogs and closes it with its attempt", async (
     "",
     vi.fn(),
   );
+  expect(invoke).toHaveBeenCalledWith(
+    "rdp_open",
+    expect.objectContaining({ rect: [258, 78, 1182, 732] }),
+  );
   d.cover(true);
   expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
     target: [7, 2],
@@ -103,4 +141,46 @@ it("hides native desktop during dialogs and closes it with its attempt", async (
   });
   await d.close();
   expect(invoke).toHaveBeenLastCalledWith("rdp_close", { target: [7, 2] });
+});
+it("rechecks RDP placement after connection without uncovering a hidden tab", async () => {
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  let top = 78;
+  host.getBoundingClientRect = () =>
+    ({ left: 0, top, width: 800, height: 600 }) as DOMRect;
+  const d = desktop(host, 8);
+  const status = vi.fn();
+  try {
+    await d.start(
+      1,
+      {
+        kind: "RDP",
+        host: "local",
+        port: 3389,
+        user: "user",
+        resolution: "auto",
+        fullscreen: false,
+      },
+      "",
+      status,
+    );
+    top = 80;
+    vi.mocked(invoke).mockResolvedValueOnce(1);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(status).toHaveBeenCalledWith(1);
+    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
+      target: [8, 1],
+      rect: [0, 80, 800, 600],
+    });
+    d.cover(true);
+    vi.mocked(invoke).mockResolvedValueOnce(1);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
+      target: [8, 1],
+      rect: [0, 0, 0, 0],
+    });
+  } finally {
+    await d.close();
+    vi.useRealTimers();
+  }
 });

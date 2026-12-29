@@ -16,12 +16,21 @@ unsafe extern "C" {
         h: i32,
     ) -> i32;
     fn sm_state(d: *mut c_void) -> i32;
-    fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32);
+    fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32) -> i32;
     fn sm_release(d: *mut c_void);
     #[cfg(test)]
-    fn sm_probe() -> i32;
+    fn sm_probe(parent: *mut c_void) -> i32;
 }
 struct Desktop(*mut c_void);
+impl Desktop {
+    fn place(&self, [x, y, w, h]: [i32; 4]) -> Result<()> {
+        let code = unsafe { sm_rect(self.0, x, y, w, h) };
+        if code < 0 {
+            return Err(format!("无法显示远程桌面窗口 (0x{code:08X})"));
+        }
+        Ok(())
+    }
+}
 impl Drop for Desktop {
     fn drop(&mut self) {
         unsafe { sm_release(self.0) }
@@ -64,6 +73,7 @@ pub async fn rdp_open(
     config: Config,
     secret: String,
     size: (i32, i32),
+    rect: [i32; 4],
 ) -> Result<()> {
     config.validate()?;
     let Config::RDP {
@@ -95,6 +105,7 @@ pub async fn rdp_open(
         // sm_create returns a unique owner on success. No pointers cross the IPC boundary.
         unsafe { check(sm_create(parent.0, &mut raw))? };
         let d = Desktop(raw);
+        d.place(rect)?;
         let mut password = wide(&secret);
         let code = unsafe {
             sm_connect(
@@ -116,18 +127,12 @@ pub async fn rdp_open(
     .await
 }
 #[tauri::command]
-pub async fn rdp_view(
-    window: WebviewWindow,
-    target: Target,
-    rect: Option<[i32; 4]>,
-) -> Result<i32> {
+pub async fn rdp_view(window: WebviewWindow, target: Target, rect: [i32; 4]) -> Result<i32> {
     ui(window, move |_| {
         DESKTOPS.with(|map| {
             let map = map.borrow();
             let d = map.get(&target).ok_or("远程桌面已关闭")?;
-            if let Some([x, y, w, h]) = rect {
-                unsafe { sm_rect(d.0, x, y, w, h) }
-            }
+            d.place(rect)?;
             Ok(unsafe { sm_state(d.0) })
         })
     })
@@ -144,5 +149,17 @@ pub async fn rdp_close(window: WebviewWindow, target: Target) -> Result<()> {
 #[test]
 #[ignore = "needs Windows interactive desktop with mstscax"]
 fn create_and_release_control() {
-    check(unsafe { sm_probe() }).unwrap()
+    let app = tauri::Builder::default()
+        .any_thread()
+        .build(tauri::generate_context!())
+        .unwrap();
+    let window = tauri::WebviewWindowBuilder::new(
+        &app,
+        "rdp-test",
+        tauri::WebviewUrl::External("about:blank".parse().unwrap()),
+    )
+    .visible(false)
+    .build()
+    .unwrap();
+    check(unsafe { sm_probe(window.hwnd().unwrap().0) }).unwrap()
 }
