@@ -10,7 +10,7 @@ ShellMind 是面向网络运维的 Windows 桌面终端。用户可以在多个�
 
 | 入口 | 当前行为 |
 | --- | --- |
-| Terminal | Windows PowerShell 或 cmd。Ctrl+Shift+T 打开表单，留空起始目录使用用户主目录 |
+| Terminal | 优先使用 PowerShell 7，找不到时回退到 Windows PowerShell。也可选 cmd。Ctrl+Shift+T 打开表单，留空起始目录使用用户主目录 |
 | SSH | 密码或本地私钥与可选口令。首次连接须通过可信渠道核对完整指纹，主机密钥变更时阻断 |
 | Telnet | 可填用户名、密码，按提示各发送一次，也可在终端手动登录。明文传输，仅在可信环境使用 |
 | Serial | 可选 COM1–COM10 和系统检测到的其他串口，默认 9600 波特，可调整数据位、校验、停止位和流控制 |
@@ -20,7 +20,13 @@ ShellMind 是面向网络运维的 Windows 桌面终端。用户可以在多个�
 
 双击保存项或按 Enter 打开，Ctrl+P 按名称或地址搜索所有目录。右键菜单可编辑、重命名、移动、复制地址或删除，删除不会断开正在运行的连接。
 
-配置和 SSH 信任记录存放在当前用户的应用本地数据目录下（默认 `%LOCALAPPDATA%\com.shellmind.desktop\shellmind.db`）。首次启动会将旧库升级到第 2 版，旧程序无法再打开升级后的数据库。需要回退时请在升级前退出程序并备份数据库。
+右击会话文件夹可新建子文件夹、重命名或删除。F2 重命名，Delete 删除。删除后会话和子文件夹移到上一级，重名时会取消删除。右击文本终端可复制、粘贴单行文本或全选。左下角问号可查看和复制当前版本号。
+
+### 管理仓库
+
+迁移前请退出仍在运行的旧版 ShellMind，旧版只会写入原库。从左下角「全部会话」或当前目录菜单底部打开「管理仓库」。选择新文件夹后，ShellMind 会复制会话、加密凭据、SSH 信任记录和外观设置，校验后切换到新仓库。原库留作切换时的备份，之后不会同步。含有同名库文件的目标会被拒绝。外部 SSH 私钥、终端工作目录和系统自己的数据不随仓库迁移。
+
+首次升级会将原 WebView 外观设置导入数据库。仓库位置记录在 `%LOCALAPPDATA%\com.shellmind.desktop\repository.txt`。若新位置暂时不可用，先恢复磁盘或原路径再启动，以免误用旧数据。默认情况下，数据库存放在当前用户的应用本地数据目录下（默认 `%LOCALAPPDATA%\com.shellmind.desktop\shellmind.db`）。首次启动会将旧库升级到第 2 版，旧程序无法再打开升级后的数据库。需要回退时请在升级前退出程序并备份数据库。
 
 保存会话时，SSH、Telnet、RDP 的密码和 SSH 私钥口令随配置一起保存，由当前 Windows 用户的 DPAPI 加密。私钥只保存路径。旧会话首次重新输入密码后即可复用。编辑时留空保留原凭据，也可输入新值或勾选清除。更改登录目标或认证方式后，原凭据不再沿用。临时连接不保存密码。输入中的密码明文可见，请留意屏幕共享。当前版本未提供主机密钥轮换界面。
 
@@ -45,6 +51,10 @@ npm.cmd --prefix frontend run desktop
 npm.cmd --prefix frontend run build
 cargo build --release --locked --features custom-protocol
 ```
+
+ShellMind 先检查 `%ProgramFiles%\PowerShell\7\pwsh.exe`，再检查 PATH 中的绝对目录。程序不附带 PowerShell 运行时。可用 `$PSVersionTable.PSVersion` 查看当前版本。PowerShell 的命令、参数、字符串、错误和目录颜色会跟随终端配色，切换方案无需重连。
+
+RDP 画面获得焦点后，Win+R 等组合键交给远程桌面处理。打开新建连接或设置时，弹窗外仍能看到桌面，远程输入暂时停用。
 
 退格键在本地终端、SSH 下默认发送 DEL，在 Telnet、串口下发送 BS。设备使用另一种约定时按 Shift+Backspace。
 

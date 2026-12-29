@@ -7,7 +7,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { desktop } from "../src/rdp";
 import { defaults } from "../src/connections";
+import { restoreAppearance } from "../src/appearance";
 
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "3.2.1" }));
 vi.mock("@tauri-apps/api/window", () => {
   const win = {
     onCloseRequested: vi.fn(),
@@ -20,16 +22,25 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 const stop = vi.fn().mockResolvedValue(undefined);
 const cover = vi.fn(),
+  paste = vi.fn(),
   connect = vi.fn();
 vi.mock("../src/terminal", () => ({
   session: (profile: unknown) => ({
     profile,
     id: 1,
     label: "shell",
-    host: document.createElement("div"),
+    host: Object.assign(document.createElement("div"), {
+      className: "screen",
+      tabIndex: -1,
+    }),
     rdp: { cover },
     state: { status: "已连接" },
-    focus: vi.fn(),
+    focus() {
+      this.host.focus();
+    },
+    selection: () => "",
+    attempt: () => 1,
+    paste,
     connect,
     stop,
   }),
@@ -319,7 +330,80 @@ it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P"
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   await flushPromises();
   expect(cover).toHaveBeenLastCalledWith(false, null);
+  await w.get("section button").trigger("click");
+  await flushPromises();
+  expect(cover).toHaveBeenLastCalledWith(
+    false,
+    w.get("dialog.connect").element,
+  );
+  await w.get(".quit").trigger("click");
+  expect(w.get("dialog.confirmation[open]").text()).toContain("退出");
+  expect(cover).toHaveBeenLastCalledWith(
+    false,
+    w.get("dialog.connect").element,
+  );
+  await w.get(".confirmation .cancel").trigger("click");
+  await w.get(".connect .cancel").trigger("click");
+  expect(cover).toHaveBeenLastCalledWith(false, null);
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
+  try {
+    await w.get('[aria-label="查看产品版本"]').trigger("click");
+    await flushPromises();
+    await w.get(".confirmation .primary").trigger("click");
+    await flushPromises();
+    expect(w.get("article footer [role=status]").text()).toBe("复制成功");
+    expect(w.find(".toast").exists()).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
   w.unmount();
+});
+it("uses the same paste guard for shortcuts and the terminal menu, including delayed clipboard reads", async () => {
+  const readText = vi.fn();
+  vi.stubGlobal("navigator", { clipboard: { readText } });
+  const w = mount(App, { attachTo: document.body });
+  try {
+    await flushPromises();
+    await w.get("section button").trigger("click");
+    await w.get(".connect form").trigger("submit");
+    await flushPromises();
+    const host = w.get(".screen");
+    const menuPaste = async () => {
+      await host.trigger("contextmenu");
+      await w.get(".context button:nth-child(2)").trigger("click");
+      await flushPromises();
+    };
+    readText.mockResolvedValueOnce("display version");
+    await menuPaste();
+    expect(paste).toHaveBeenCalledWith("display version");
+    for (const text of ["A\nB", "\x1b[A", "A\x03", "A\u2028B"]) {
+      const e = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "clipboardData", {
+        value: { getData: () => text },
+      });
+      expect(host.element.dispatchEvent(e)).toBe(false);
+      await flushPromises();
+      await w.get(".confirmation .cancel").trigger("click");
+      readText.mockResolvedValueOnce(text);
+      await menuPaste();
+      expect(w.get(".confirmation[open]").text()).toContain("单行纯文本");
+      await w.get(".confirmation .cancel").trigger("click");
+    }
+    let resolve!: (text: string) => void;
+    readText.mockReturnValueOnce(
+      new Promise<string>((done) => (resolve = done)),
+    );
+    await menuPaste();
+    w.get<HTMLInputElement>(".search input").element.focus();
+    resolve("do not send");
+    await flushPromises();
+    expect(paste).toHaveBeenCalledOnce();
+  } finally {
+    w.unmount();
+    vi.unstubAllGlobals();
+  }
 });
 it("saves credentials separately from the profile and connects using the stored version", async () => {
   const w = mount(App);
@@ -374,15 +458,20 @@ it("keeps close actions scoped to the dialog, tab and window", async () => {
   await flushPromises();
   await w.get(".quit").trigger("click");
   expect(w.get("dialog[open]").text()).toContain("退出 ShellMind");
+  expect(w.get("dialog[open]").text()).not.toContain("shell");
+  expect(w.find("dialog[open] p").exists()).toBe(false);
   await w.get(".cancel").trigger("click");
   expect(win.destroy).not.toHaveBeenCalled();
   expect(stop).not.toHaveBeenCalled();
   await w.get('[title="关闭标签"]').trigger("click");
+  expect(w.get("dialog[open]").text()).toContain("关闭会话标签？");
+  expect(w.find("dialog[open] p").exists()).toBe(false);
   await w.get("dialog[open] .primary").trigger("click");
   await flushPromises();
   expect(stop).toHaveBeenCalledWith(true);
   expect(w.find(".tab").exists()).toBe(false);
   await w.get(".quit").trigger("click");
+  await flushPromises();
   expect(win.destroy).toHaveBeenCalledOnce();
   w.unmount();
 });
@@ -394,7 +483,7 @@ it("matches scrollbar-normal.svg and reaches the final line with a minimum thumb
     travel: 112,
   });
 });
-it("hides native desktop during dialogs and closes it with its attempt", async () => {
+it("hides native desktop for an inactive tab and closes it with its attempt", async () => {
   const host = document.createElement("div");
   host.getBoundingClientRect = () =>
     ({ left: 258, top: 78, width: 1182, height: 732 }) as DOMRect;
@@ -471,5 +560,119 @@ it("rechecks RDP placement after connection without uncovering a hidden tab", as
   } finally {
     await d.close();
     vi.useRealTimers();
+  }
+});
+
+it("has a version dialog and repository action independent of the folder scope", async () => {
+  const w = mount(App, { attachTo: document.body });
+  try {
+    await flushPromises();
+    await w.get('[aria-label="查看产品版本"]').trigger("click");
+    await flushPromises();
+    expect(w.get("dialog[open]").text()).toContain("3.2.1");
+    await w.get(".cancel").trigger("click");
+    await w.get("aside footer .location").trigger("click");
+    vi.mocked(invoke).mockResolvedValueOnce("D:/test-data");
+    await w.get(".manage").trigger("click");
+    await flushPromises();
+    expect(w.get(".confirmation .target").text()).toBe("D:/test-data");
+    vi.mocked(invoke).mockRejectedValueOnce("busy");
+    await restoreAppearance();
+    await w.get(".confirmation .primary").trigger("click");
+    await flushPromises();
+    expect(w.get(".confirmation [role=alert]").text()).toContain("读取失败");
+    expect(invoke).toHaveBeenLastCalledWith("load_appearance");
+    vi.mocked(invoke).mockResolvedValueOnce("{}");
+    await restoreAppearance();
+    vi.mocked(invoke).mockResolvedValueOnce(null);
+    await w.get(".confirmation .primary").trigger("click");
+    await flushPromises();
+    expect(invoke).toHaveBeenLastCalledWith("relocate_repository");
+    expect(w.get(".confirmation .target").text()).toBe("D:/test-data");
+    vi.mocked(invoke).mockResolvedValueOnce("D:/new-data");
+    await w.get(".confirmation .primary").trigger("click");
+    await flushPromises();
+    expect(w.find("dialog[open]").exists()).toBe(false);
+    expect(w.get(".toast").text()).toContain("已更新");
+  } finally {
+    w.unmount();
+  }
+});
+
+it("uses an app folder menu and keeps the root protected", async () => {
+  const catalog = {
+    folders: [
+      [1, 0, "Sessions"],
+      [2, 1, "old"],
+    ],
+    profiles: [],
+  };
+  vi.mocked(invoke).mockResolvedValueOnce(catalog);
+  const w = mount(App, { attachTo: document.body });
+  try {
+    await flushPromises();
+    const event = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+    });
+    expect(w.get(".window").element.dispatchEvent(event)).toBe(false);
+    await w.get(".folder").trigger("contextmenu");
+    expect(w.get(".context").text()).toContain("新建子文件夹");
+    await w.get(".context button:nth-child(2)").trigger("click");
+    await w.get(".confirmation input").setValue("new");
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        folders: [
+          [1, 0, "Sessions"],
+          [2, 1, "new"],
+        ],
+        profiles: [],
+      });
+    await w.get(".confirmation .primary").trigger("click");
+    await flushPromises();
+    expect(invoke).toHaveBeenCalledWith("rename_folder", {
+      id: 2,
+      name: "new",
+    });
+    expect(w.get(".folder").text()).toBe("new");
+    await w.get(".folder").trigger("keydown", { key: "Delete" });
+    expect(w.get(".confirmation").text()).toContain("上一级");
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ folders: [[1, 0, "Sessions"]], profiles: [] });
+    await w.get(".confirmation .primary").trigger("click");
+    await flushPromises();
+    expect(invoke).toHaveBeenCalledWith("delete_folder", { id: 2 });
+    expect(w.find(".folder").exists()).toBe(false);
+  } finally {
+    w.unmount();
+  }
+});
+
+it("keeps a scrollable font list open on dialog focus reset and slides the shared selector by keyboard", async () => {
+  const w = mount(App, { attachTo: document.body });
+  try {
+    await flushPromises();
+    vi.mocked(invoke).mockResolvedValueOnce(
+      Array.from({ length: 50 }, (_, i) => "Font " + i),
+    );
+    await w.get('[aria-label="设置"]').trigger("click");
+    await flushPromises();
+    expect(w.find(".rail-settings .jump").exists()).toBe(false);
+    await w.get('[aria-label^="字体，"]').trigger("click");
+    await w.get('[role="listbox"]').trigger("pointerdown");
+    await w.get(".appearance").trigger("focusin");
+    expect(w.find('[role="listbox"]').exists()).toBe(true);
+    await w.get(".heading").trigger("pointerdown");
+    expect(w.find('[role="listbox"]').exists()).toBe(false);
+    await w.get(".segments button").trigger("keydown", { key: "End" });
+    expect(w.get('.segments [aria-pressed="true"]').text()).toBe("下划线");
+    expect(
+      w.get<HTMLElement>(".segments").element.style.getPropertyValue("--index"),
+    ).toBe("2");
+    await w.get(".appearance .reset").trigger("click");
+  } finally {
+    w.unmount();
   }
 });

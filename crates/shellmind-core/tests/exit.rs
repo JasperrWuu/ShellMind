@@ -13,6 +13,21 @@ fn powershell_backspace() {
     );
 }
 #[test]
+fn powershell_applies_available_theme_options() {
+    // Real ConPTY startup, including the -Command bootstrap. Windows PowerShell
+    // and older PowerShell 7 releases do not expose every PSStyle property.
+    check_exit(
+        "PowerShell",
+        concat!(
+            "if($PSStyle.FileInfo.Directory -and $PSStyle.FileInfo.Directory -ne $PSStyle.Foreground.Magenta){exit};",
+            "if((Get-Module PSReadLine) -and (Get-Command Set-PSReadLineOption).Parameters['Colors']){",
+            "$c=(Get-PSReadLineOption).CommandColor;",
+            "if($c -and $c -ne ([string][char]27+'[95m')){exit}};",
+            "Write-Output ('SM_DONE_' + (7*9)); exit\r"
+        ).as_bytes(),
+    );
+}
+#[test]
 fn cmd_backspace() {
     check_exit("cmd", b"echo SM_DONE_^6X\x7f3 & exit\r");
 }

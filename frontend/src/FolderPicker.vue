@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import SelectMenu from "./SelectMenu.vue";
 import { treeRows, type Catalog } from "./connections";
+const emit = defineEmits<{ manage: [] }>();
 const props = defineProps<{
   catalog: Catalog;
   sidebar?: boolean;
@@ -36,5 +37,6 @@ const create = computed(() =>
     :label="sidebar ? '筛选会话文件夹' : '保存位置'"
     :sidebar="sidebar"
     :create="create"
+    @manage="emit('manage')"
   />
 </template>

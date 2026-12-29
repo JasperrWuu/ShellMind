@@ -5,6 +5,7 @@
 #import "mstscax.dll" raw_interfaces_only named_guids no_smart_pointers rename_namespace("rdp")
 #include <algorithm>
 #include <memory>
+#include <array>
 #include <oleauto.h>
 using Microsoft::WRL::ComPtr;
 
@@ -39,8 +40,7 @@ struct DisplaySize {
 // Only called from the owning Win32 UI thread. Never expose COM to the webview.
 struct Desktop {
     HWND hwnd = nullptr;
-    RECT cutout{};
-    int radius = 0;
+    std::array<int,10> cutouts{};
     SIZE clipSize{};
     DisplaySize display;
     ComPtr<IUnknown> host;
@@ -104,6 +104,10 @@ static HRESULT configure(Desktop* d,const wchar_t* server,int port,const wchar_t
     CHECK(d->client->put_DesktopHeight(h));
     ComPtr<rdp::IMsRdpClientAdvancedSettings8> settings;
     CHECK(d->client->get_AdvancedSettings9(&settings));
+    ComPtr<rdp::IMsRdpClientSecuredSettings> secured;
+    CHECK(d->client->get_SecuredSettings2(&secured));
+    if (!secured) return E_NOINTERFACE;
+    CHECK(secured->put_KeyboardHookMode(1));
     CHECK(settings->put_RDPPort(port));
     CHECK(settings->put_SmartSizing(VARIANT_TRUE));
     CHECK(settings->put_EnableAutoReconnect(VARIANT_FALSE));
@@ -130,28 +134,28 @@ extern "C" int sm_state(Desktop* d) {
     return status;
 }
 
-static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip) {
-    RECT bounds{0,0,w,h}, cutout{};
-    int radius = 0;
-    if (clip) {
-        // Round the original menu before subtracting it. The search menu
-        // starts above the desktop, where its top corners are already drawn.
-        RECT menu{clip[0],clip[1],clip[2],clip[3]}, overlap{};
-        if (menu.right == LONG_MAX || menu.bottom == LONG_MAX) return E_INVALIDARG;
-        if (IntersectRect(&overlap,&bounds,&menu)) {
-            cutout = menu;
-            radius = std::clamp(clip[4],0,128);
-        }
-    }
-    if (radius==d->radius && EqualRect(&cutout,&d->cutout) &&
-        (IsRectEmpty(&cutout) || (d->clipSize.cx==w && d->clipSize.cy==h))) return S_OK;
+// Subtract the dialog and any dropdown separately. A bounding rectangle
+// would blank the remote pixels between them.
+static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip,const int* popup) {
+    std::array<int,10> next{};
+    if (clip) std::copy_n(clip,5,next.begin());
+    if (popup) std::copy_n(popup,5,next.begin()+5);
+    if (next==d->cutouts && ((!clip && !popup) || (d->clipSize.cx==w && d->clipSize.cy==h)))
+        return S_OK;
+    RECT bounds{0,0,w,h};
     HRGN region = nullptr;
-    if (!IsRectEmpty(&cutout)) {
-        region = CreateRectRgnIndirect(&bounds);
-        HRGN hole = radius
-            ? CreateRoundRectRgn(cutout.left,cutout.top,cutout.right+1,cutout.bottom+1,
-                                 2*radius,2*radius)
-            : CreateRectRgnIndirect(&cutout);
+    for (auto box : {clip,popup}) {
+        if (!box) continue;
+        RECT menu{box[0],box[1],box[2],box[3]}, overlap{};
+        if (!IntersectRect(&overlap,&bounds,&menu)) continue;
+        if (menu.right == LONG_MAX || menu.bottom == LONG_MAX) {
+            if (region) DeleteObject(region);
+            return E_INVALIDARG;
+        }
+        if (!region) region = CreateRectRgnIndirect(&bounds);
+        int r = std::clamp(box[4],0,128);
+        HRGN hole = r ? CreateRoundRectRgn(menu.left,menu.top,menu.right+1,menu.bottom+1,2*r,2*r)
+                      : CreateRectRgnIndirect(&menu);
         bool ok = region && hole && CombineRgn(region,region,hole,RGN_DIFF)!=ERROR;
         if (hole) DeleteObject(hole);
         if (!ok) {
@@ -159,26 +163,33 @@ static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip) {
             return E_FAIL;
         }
     }
-    // On success the window manager takes ownership of the region.
     if (!SetWindowRgn(d->hwnd,region,TRUE)) {
         if (region) DeleteObject(region);
         return E_FAIL;
     }
-    d->cutout = cutout;
-    d->radius = radius;
+    d->cutouts = next;
     d->clipSize = {w,h};
     return S_OK;
 }
 
-extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = nullptr) {
+extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = nullptr,
+                           const int* popup = nullptr,bool modal = false) {
     HWND host = d->hwnd;
     if (!IsWindow(host)) return E_HANDLE;
     bool shown = (GetWindowLongW(host,GWL_STYLE) & WS_VISIBLE) != 0;
+    if (modal || w<=0 || h<=0) {
+        // Disabling a parent HWND does not remove keyboard focus from a
+        // focused ActiveX child. Hand it back only if this desktop owns it.
+        HWND focus = GetFocus();
+        if (focus && (focus==host || IsChild(host,focus)))
+            SetFocus(FindWindowExW(GetParent(host),nullptr,L"WRY_WEBVIEW",nullptr));
+    }
     if (w<=0 || h<=0) {
         if (shown) ShowWindow(host,SW_HIDE);
         return S_OK;
     }
-    CHECK(clipMenu(d,w,h,clip));
+    CHECK(clipMenu(d,w,h,clip,popup));
+    if (!!IsWindowEnabled(host) == modal) EnableWindow(host,!modal);
     d->display.resize(w,h,GetTickCount64());
     // Polling also repairs z-order changes without repainting stable frames.
     RECT current{};
@@ -210,11 +221,19 @@ extern "C" HRESULT sm_probe(HWND parent){
     HRESULT result = sm_create(parent,&d);
     if (d) {
         result = configure(d,L"localhost",3389,L"domain",L"user",L"test-only",1280,720);
+        ComPtr<rdp::IMsRdpClientSecuredSettings> secured;
+        LONG hook = 0;
+        if (FAILED(d->client->get_SecuredSettings2(&secured)) || !secured ||
+            FAILED(secured->get_KeyboardHookMode(&hook)) || hook!=1) result=E_FAIL;
         HWND web = FindWindowExW(parent,nullptr,L"WRY_WEBVIEW",nullptr);
         if (!web || !(GetWindowLongW(web,GWL_STYLE) & WS_CLIPSIBLINGS)) result=E_FAIL;
         RECT frame{}, view{};
-        if (!GetWindowRect(parent,&frame) || !GetWindowRect(web,&view) || frame.top!=view.top)
-            result=E_FAIL;
+        for (BOOL active : {FALSE,TRUE}) {
+            SendMessageW(parent,WM_NCACTIVATE,active,0);
+            SendMessageW(parent,WM_NCPAINT,1,0);
+            if (!GetWindowRect(parent,&frame) || !GetWindowRect(web,&view) ||
+                !EqualRect(&frame,&view)) result=E_FAIL;
+        }
         if (FAILED(sm_rect(d,20,40,640,480))) result=E_FAIL;
         int menu[] = {30,-20,520,200,9};
         if (FAILED(sm_rect(d,20,40,640,480,menu))) result=E_FAIL;
@@ -229,19 +248,35 @@ extern "C" HRESULT sm_probe(HWND parent){
             GetWindowRgn(d->hwnd,hit)==ERROR || !PtInRegion(hit,424,6) ||
             PtInRegion(hit,500,80) || !PtInRegion(hit,260,199) ||
             !(GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
-        if (FAILED(sm_rect(d,20,40,720,510,menu)) ||
+        int dialog[] = {80,80,360,340,12};
+        // Simulate a modal opening while the embedded control still owns focus.
+        HWND surface = GetWindow(d->hwnd,GW_CHILD);
+        SetFocus(surface);
+        if (!surface || !IsChild(d->hwnd,GetFocus())) result=E_FAIL;
+        if (FAILED(sm_rect(d,20,40,640,480,dialog,addMenu,true)) ||
+            GetWindowRgn(d->hwnd,hit)==ERROR || PtInRegion(hit,100,100) ||
+            PtInRegion(hit,500,80) || !PtInRegion(hit,395,100) || IsWindowEnabled(d->hwnd))
+            result=E_FAIL;
+        if (GetFocus()!=web && !IsChild(web,GetFocus())) result=E_FAIL;
+        // During a transition only the floating dropdown may still have a box.
+        if (FAILED(sm_rect(d,20,40,640,480,nullptr,addMenu,true)) ||
+            FAILED(sm_rect(d,20,40,720,510,nullptr,addMenu,true)) ||
+            GetWindowRgn(d->hwnd,hit)==ERROR || PtInRegion(hit,500,80) ||
+            !PtInRegion(hit,710,500)) result=E_FAIL;
+        if (FAILED(sm_rect(d,20,40,720,510,menu)) || !IsWindowEnabled(d->hwnd) ||
             GetWindowRgn(d->hwnd,hit)==ERROR || !PtInRegion(hit,710,500)) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510)) || GetWindowRgn(d->hwnd,hit)!=ERROR)
             result=E_FAIL;
         DeleteObject(hit);
-        if (FAILED(sm_rect(d,0,0,0,0)) ||
+        SetFocus(surface);
+        if (FAILED(sm_rect(d,0,0,0,0)) || IsChild(d->hwnd,GetFocus()) ||
             (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510))) result=E_FAIL;
         SetWindowPos(web,HWND_TOP,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE);
         if (FAILED(sm_rect(d,20,40,720,510)) || GetTopWindow(parent)!=d->hwnd)
             result=E_FAIL;
         RECT rect{};
-        HWND surface = GetWindow(d->hwnd,GW_CHILD);
+        surface = GetWindow(d->hwnd,GW_CHILD);
         if (!surface || !(GetWindowLongW(surface,GWL_STYLE) & WS_VISIBLE) ||
             !GetClientRect(surface,&rect) || rect.right!=720 || rect.bottom!=510)
             result=E_FAIL;

@@ -3,7 +3,7 @@ mod connections;
 mod rdp;
 use connections::*;
 use serde::{Deserialize, Serialize};
-use shellmind_core::config::{Config, SavedLogin, Store};
+use shellmind_core::config::{Config, Repository, SavedLogin, Store};
 use shellmind_core::{Event, Result, Sessions, Target};
 use tauri::{
     Manager, State,
@@ -88,7 +88,7 @@ async fn open(
     config: Config,
     secret: Option<String>,
     saved: Option<SavedLogin>,
-    store: State<'_, Store>,
+    store: State<'_, Repository>,
     channel: Channel,
 ) -> Result<()> {
     let secret = login_secret(&store, &config, secret, saved).await?;
@@ -142,8 +142,10 @@ fn main() {
             }
             let base = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&base)?;
-            let store = Store(base.join("shellmind.db"));
-            store.init().map_err(std::io::Error::other)?;
+            let store = Repository::Managed(base);
+            store
+                .with_store(Store::init)
+                .map_err(std::io::Error::other)?;
             app.manage(store);
             Ok(())
         })
@@ -158,6 +160,12 @@ fn main() {
             save_profile,
             delete_profile,
             create_folder,
+            rename_folder,
+            delete_folder,
+            load_appearance,
+            save_appearance,
+            repository_path,
+            relocate_repository,
             ports,
             local_fonts,
             choose_key,

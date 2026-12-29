@@ -1,4 +1,4 @@
-use super::{Action, Arc, Config, Duration, Event, OutputWindow, PtySize, Result, Store};
+use super::{Action, Arc, Config, Duration, Event, OutputWindow, PtySize, Repository, Result};
 use russh::{AlgorithmKind, ChannelMsg, cipher, client, kex, keys::*};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -140,7 +140,7 @@ async fn confirmed(ch: &mut Channel) -> Result<()> {
 }
 struct Connection {
     size: PtySize,
-    store: Store,
+    store: Repository,
     rx: mpsc::Receiver<Action>,
     emit: Sink,
 }
@@ -171,7 +171,10 @@ impl Connection {
             // Ignore that cancellation and let connect report the actual cause.
             Ok(challenge) = request => challenge,
         };
-        if !self.store.trusted(&host, port, &blob, false)? {
+        if !self
+            .store
+            .with_store(|s| s.trusted(&host, port, &blob, false))?
+        {
             if !(self.emit)(Event::Trust(algorithm, fp)) {
                 return Err("窗口已关闭".into());
             }
@@ -181,7 +184,8 @@ impl Connection {
             if !matches!(answer, Some(Action::Answer(true))) {
                 return Err("已取消信任".into());
             }
-            self.store.trusted(&host, port, &blob, true)?;
+            self.store
+                .with_store(|s| s.trusted(&host, port, &blob, true))?;
         }
         reply.send(true).map_err(|_| "SSH 握手中断")?;
         timeout(LIMIT, async {
@@ -410,7 +414,7 @@ pub fn run(
     size: PtySize,
     c: Config,
     secret: String,
-    store: Store,
+    store: Repository,
     rx: mpsc::Receiver<Action>,
     mut stop: watch::Receiver<bool>,
     emit: Sink,

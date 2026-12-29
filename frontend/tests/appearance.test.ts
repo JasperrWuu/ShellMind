@@ -4,6 +4,9 @@ import { effectScope, nextTick } from "vue";
 import {
   addScheme,
   installAppearance,
+  flushAppearance,
+  restoreAppearance,
+  storageError,
   prefs,
   presets,
   readAppearance,
@@ -14,16 +17,112 @@ import {
 import type { Terminal } from "@xterm/xterm";
 import { highlightTerminal, matches, previewParts } from "../src/highlight";
 
+import { invoke } from "@tauri-apps/api/core";
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn().mockResolvedValue(null),
+}));
+
+it("migrates legacy appearance only after the repository accepts it", async () => {
+  const removeItem = vi.fn();
+  vi.stubGlobal("localStorage", {
+    getItem: () => JSON.stringify({ size: 19 }),
+    removeItem,
+  });
+  await restoreAppearance();
+  expect(prefs.size).toBe(19);
+  expect(invoke).toHaveBeenCalledWith("save_appearance", {
+    json: JSON.stringify(prefs),
+  });
+  expect(removeItem).toHaveBeenCalledWith("shellmind.appearance.v1");
+  vi.mocked(invoke).mockResolvedValueOnce(JSON.stringify({ size: 24 }));
+  await restoreAppearance();
+  expect(prefs.size).toBe(24);
+  expect(removeItem).toHaveBeenCalledOnce();
+});
 afterEach(() => {
   Object.assign(prefs, readAppearance(null));
   vi.unstubAllGlobals();
 });
 
-it("preserves the light palette and a named copy across restarts and resets", async () => {
-  const stored = new Map<string, string>();
+it("keeps legacy data after a failed import and retries before relocation", async () => {
+  const removeItem = vi.fn();
   vi.stubGlobal("localStorage", {
-    setItem: (key: string, value: string) => stored.set(key, value),
+    getItem: () => JSON.stringify({ size: 23 }),
+    removeItem,
   });
+  vi.mocked(invoke).mockResolvedValueOnce(null).mockRejectedValueOnce("busy");
+  await restoreAppearance();
+  expect(removeItem).not.toHaveBeenCalled();
+  expect(storageError.value).toContain("无法保存");
+  expect(await flushAppearance()).toBe("");
+  expect(removeItem).toHaveBeenCalledWith("shellmind.appearance.v1");
+  expect(invoke).toHaveBeenLastCalledWith("save_appearance", {
+    json: JSON.stringify(prefs),
+  });
+  expect(prefs.size).toBe(23);
+});
+
+it("does not block repository relocation when only legacy WebView storage is unavailable", async () => {
+  vi.stubGlobal("localStorage", {
+    getItem: () => {
+      throw new Error("unavailable");
+    },
+  });
+  await restoreAppearance();
+  expect(storageError.value).toContain("旧版");
+  expect(await flushAppearance()).toBe("");
+  vi.mocked(invoke).mockResolvedValueOnce("{}");
+  await restoreAppearance();
+});
+
+it("does not overwrite existing palettes after a repository read error", async () => {
+  vi.mocked(invoke).mockRejectedValueOnce("busy");
+  await restoreAppearance();
+  const scope = effectScope();
+  scope.run(installAppearance);
+  try {
+    const count = vi.mocked(invoke).mock.calls.length;
+    prefs.size = 17;
+    expect(await flushAppearance()).toContain("读取失败");
+    expect(vi.mocked(invoke).mock.calls).toHaveLength(count);
+  } finally {
+    scope.stop();
+    vi.mocked(invoke).mockResolvedValueOnce("{}");
+    await restoreAppearance();
+  }
+});
+
+it("flushes only the newest slider value behind an in-flight save", async () => {
+  const scope = effectScope();
+  scope.run(installAppearance);
+  const writes = vi.mocked(invoke);
+  const count = writes.mock.calls.length;
+  let finish!: () => void;
+  writes.mockReturnValueOnce(
+    new Promise<void>((resolve) => (finish = resolve)),
+  );
+  try {
+    prefs.size = 15;
+    await nextTick();
+    await nextTick();
+    prefs.size = 16;
+    await nextTick();
+    prefs.size = 17;
+    const done = flushAppearance();
+    expect(writes.mock.calls).toHaveLength(count + 1);
+    finish();
+    expect(await done).toBe("");
+    expect(writes.mock.calls).toHaveLength(count + 2);
+    expect(invoke).toHaveBeenLastCalledWith("save_appearance", {
+      json: JSON.stringify(prefs),
+    });
+  } finally {
+    finish();
+    scope.stop();
+  }
+});
+
+it("preserves the light palette and a named copy across restarts and resets", async () => {
   const scope = effectScope();
   scope.run(installAppearance);
   try {
@@ -52,7 +151,10 @@ it("preserves the light palette and a named copy across restarts and resets", as
     });
     await nextTick();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
-    const saved = readAppearance(stored.get("shellmind.appearance.v1") ?? null);
+    await flushAppearance();
+    const [cmd, args] = vi.mocked(invoke).mock.calls.at(-1)!;
+    expect(cmd).toBe("save_appearance");
+    const saved = readAppearance((args as { json: string }).json);
     expect(saved).toEqual(prefs);
     expect(saved.schemes[2]).toEqual({
       ...presets[1],

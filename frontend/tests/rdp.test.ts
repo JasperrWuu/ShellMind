@@ -132,3 +132,53 @@ it("keeps the RDP pane at full size and only excludes the search results", async
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps a dialog and its outlying dropdown visible over a disabled live RDP surface", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("devicePixelRatio", 1.25);
+  const host = document.createElement("div");
+  host.getBoundingClientRect = () => new DOMRect(258, 78, 801.2, 600);
+  const dialog = document.createElement("dialog");
+  dialog.getBoundingClientRect = () => new DOMRect(300, 120, 480, 400);
+  const popup = document.createElement("div");
+  popup.className = "locations";
+  popup.getBoundingClientRect = () => new DOMRect(530, 410, 240, 200);
+  const rdp = desktop(host, 10);
+  try {
+    await rdp.start(1, config, null, vi.fn());
+    expect(invoke).toHaveBeenLastCalledWith(
+      "rdp_open",
+      expect.objectContaining({
+        rect: [323, 98, 1001, 750],
+        size: [1001, 750],
+      }),
+    );
+    rdp.cover(false, dialog);
+    await Promise.resolve();
+    dialog.append(popup);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
+      target: [10, 1],
+      rect: [323, 98, 1001, 750],
+      clip: [52, 52, 652, 552, 0],
+      popup: [339, 414, 640, 665, 0],
+      modal: true,
+    });
+    rdp.cover(false);
+    await Promise.resolve();
+    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
+      target: [10, 1],
+      rect: [323, 98, 1001, 750],
+    });
+  } finally {
+    await rdp.close();
+    vi.unstubAllGlobals();
+  }
+});

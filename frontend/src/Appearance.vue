@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import SegmentedControl from "./SegmentedControl.vue";
 import Icon from "./Icon.vue";
 import SelectMenu from "./SelectMenu.vue";
 import ColorField from "./ColorField.vue";
 import {
   prefs,
-  scheme,
   limits,
   weights,
   shapes,
@@ -24,7 +24,7 @@ import { previewParts } from "./highlight";
 const emit = defineEmits<{ close: [] }>();
 const modal = ref<HTMLDialogElement>();
 const panel = ref<HTMLElement>();
-const sections = ["配色方案", "字体与间距", "游标"];
+
 const fontList = ref<string[]>([]);
 const fontError = ref(false);
 const fonts = computed(() =>
@@ -66,10 +66,6 @@ function setNumber(key: Dimension, event: Event) {
     );
   input.value = String(prefs[key]);
 }
-function jump(i: number) {
-  const el = panel.value?.querySelectorAll<HTMLElement>("h3")[i];
-  if (el && panel.value) panel.value.scrollTop = el.offsetTop - 16;
-}
 function remove() {
   if (pending.value !== prefs.selected) {
     pending.value = prefs.selected;
@@ -99,7 +95,11 @@ onMounted(async () => {
   >
     <div class="rail-settings">
       <div class="rail-title"><Icon name="Settings" />设置</div>
-      <button class="active-page" aria-current="page" @click="jump(0)">
+      <button
+        class="active-page"
+        aria-current="page"
+        @click="panel?.scrollTo(0, 0)"
+      >
         <svg
           width="18"
           height="18"
@@ -116,9 +116,6 @@ onMounted(async () => {
           <circle cx="15.5" cy="8" r="1" />
         </svg>
         外观
-      </button>
-      <button v-for="(s, i) in sections" :key="s" class="jump" @click="jump(i)">
-        {{ s }}
       </button>
       <button
         class="reset"
@@ -169,7 +166,10 @@ onMounted(async () => {
           <button
             v-if="prefs.selected >= presets.length"
             class="remove"
-            title="删除当前方案"
+            :class="{ confirming: pending === prefs.selected }"
+            :title="pending === prefs.selected ? '确认删除' : '删除当前方案'"
+            @blur="pending = null"
+            @keydown.esc.stop.prevent="pending = null"
             @click="remove"
           >
             <Icon name="Trash2" />{{
@@ -230,16 +230,15 @@ onMounted(async () => {
             </div>
             <div class="row">
               <span>游标外观</span>
-              <div class="segments">
-                <button
-                  v-for="(text, shape) in shapes"
-                  :key="shape"
-                  :aria-pressed="prefs.shape === shape"
-                  @click="prefs.shape = shape"
-                >
-                  <span :class="['caret', shape]" />{{ text }}
-                </button>
-              </div>
+              <SegmentedControl
+                v-model="prefs.shape"
+                label="游标外观"
+                :options="shapes"
+              >
+                <template #icon="{ value }"
+                  ><span :class="['caret', value]"
+                /></template>
+              </SegmentedControl>
             </div>
             <div class="row">
               <span>游标闪烁</span
@@ -338,11 +337,6 @@ onMounted(async () => {
   color: var(--accent);
   font-weight: 600;
 }
-.rail-settings .jump {
-  padding-left: 40px;
-  color: var(--muted);
-  font-size: 13px;
-}
 .reset {
   margin-top: auto;
   color: var(--muted);
@@ -431,8 +425,18 @@ h3 {
   margin: 0 auto 0 0;
 }
 .remove {
+  flex: none;
+  gap: 6px;
   color: var(--red);
-  font-size: 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.remove.confirming {
+  padding: 0 10px;
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+}
+.remove:hover:enabled {
+  background: color-mix(in srgb, var(--red) 15%, transparent);
 }
 .picker,
 .measure,
@@ -454,7 +458,6 @@ h3 {
   border-bottom: 1px solid var(--line);
 }
 .measure,
-.segments,
 .value {
   display: flex;
   align-items: center;
@@ -520,25 +523,9 @@ input[type="range"]:hover:enabled::-webkit-slider-thumb {
 .inactive input {
   cursor: default;
 }
-.segments {
-  background: var(--side);
-  border-radius: 6px;
-  padding: 3px;
-  gap: 2px;
-}
-.segments button {
-  flex: 1;
-  font-size: 13px;
-  gap: 6px;
-}
 .segments .caret {
   margin: 0;
   background: currentColor;
-}
-.segments [aria-pressed="true"] {
-  background: var(--white);
-  box-shadow: 0 1px 3px #231e1630;
-  color: var(--accent);
 }
 .switch {
   position: relative;
@@ -556,7 +543,7 @@ input[type="range"]:hover:enabled::-webkit-slider-thumb {
   background: #fff;
   border-radius: 50%;
   box-shadow: 0 1px 3px #0002;
-  transition: transform 0.14s;
+  transition: transform var(--selection-motion);
 }
 .switch[aria-checked="true"] {
   background: var(--accent);

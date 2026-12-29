@@ -8,29 +8,55 @@ export function desktop(host: HTMLElement, id: number) {
   let target: [number, number] | undefined;
   let overlay: HTMLElement | null = null;
   let observer: ResizeObserver | undefined;
+  let dropdownObserver: MutationObserver | undefined;
   let covered = false,
     timer = 0;
   let refresh: ((poll?: boolean) => void) | undefined;
-  function placement(bounds?: DOMRect) {
-    const r = covered ? null : (bounds ?? host.getBoundingClientRect());
-    if (!r?.width || !r.height) return { rect: [0, 0, 0, 0] };
-    const rect = [r.left, r.top, r.width, r.height].map((v) =>
-      Math.round(v * devicePixelRatio),
-    );
-    if (!overlay) return { rect };
-    const menu = overlay.getBoundingClientRect();
-    if (!menu.width || !menu.height) return { rect };
-    const radius =
-      parseFloat(getComputedStyle(overlay).borderBottomLeftRadius) || 0;
-    // The native region uses exclusive right/bottom coordinates, in host pixels.
-    const clip = [
-      Math.floor(menu.left * devicePixelRatio) - rect[0],
-      Math.floor(menu.top * devicePixelRatio) - rect[1],
-      Math.ceil(menu.right * devicePixelRatio) - rect[0],
-      Math.ceil(menu.bottom * devicePixelRatio) - rect[1],
-      Math.round(radius * devicePixelRatio),
+  function hostBounds() {
+    const r = host.getBoundingClientRect();
+    const x = Math.round(r.left * devicePixelRatio);
+    const y = Math.round(r.top * devicePixelRatio);
+    // Round the edges, not independent widths, at fractional DPI.
+    return [
+      x,
+      y,
+      Math.round((r.left + r.width) * devicePixelRatio) - x,
+      Math.round((r.top + r.height) * devicePixelRatio) - y,
     ];
+  }
+  function placement(bounds?: number[]) {
+    const rect = covered ? null : (bounds ?? hostBounds());
+    if (!rect?.[2] || !rect[3]) return { rect: [0, 0, 0, 0] };
+    const [x, y] = rect;
+    if (!overlay) return { rect };
+    function cutout(el: HTMLElement | null) {
+      if (!el) return;
+      const box = el.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const radius =
+        parseFloat(getComputedStyle(el).borderBottomLeftRadius) || 0;
+      return [
+        Math.floor(box.left * devicePixelRatio) - x,
+        Math.floor(box.top * devicePixelRatio) - y,
+        Math.ceil(box.right * devicePixelRatio) - x,
+        Math.ceil(box.bottom * devicePixelRatio) - y,
+        Math.round(radius * devicePixelRatio),
+      ];
+    }
+    const clip = cutout(overlay);
+    if (overlay instanceof HTMLDialogElement)
+      return {
+        rect,
+        clip,
+        modal: true,
+        popup: cutout(overlay.querySelector(".locations")),
+      };
     return { rect, clip };
+  }
+  function detachOverlay() {
+    observer?.disconnect();
+    dropdownObserver?.disconnect();
+    overlay = null;
   }
   function update() {
     refresh?.();
@@ -38,9 +64,7 @@ export function desktop(host: HTMLElement, id: number) {
   async function close() {
     const old = target;
     target = undefined;
-    observer?.disconnect();
-    observer = undefined;
-    overlay = null;
+    detachOverlay();
     clearTimeout(timer);
     refresh = undefined;
     if (old) await invoke("rdp_close", { target: old });
@@ -54,7 +78,7 @@ export function desktop(host: HTMLElement, id: number) {
   ) {
     const dest: [number, number] = [id, attempt];
 
-    const b = host.getBoundingClientRect(),
+    const b = hostBounds(),
       initial = placement(b);
     await invoke("rdp_open", {
       target: dest,
@@ -62,10 +86,7 @@ export function desktop(host: HTMLElement, id: number) {
       secret,
       saved,
       ...initial,
-      size: [
-        Math.round(b.width * devicePixelRatio),
-        Math.round(b.height * devicePixelRatio),
-      ],
+      size: b.slice(2),
     });
     target = dest;
     const started = performance.now();
@@ -143,11 +164,20 @@ export function desktop(host: HTMLElement, id: number) {
       covered = value;
       const next = covered ? null : menu;
       if (next !== overlay) {
-        observer?.disconnect();
+        detachOverlay();
         overlay = next;
         if (overlay) {
           observer ??= new ResizeObserver(update);
           observer.observe(overlay);
+          if (overlay instanceof HTMLDialogElement) {
+            dropdownObserver ??= new MutationObserver(update);
+            dropdownObserver.observe(overlay, {
+              childList: true,
+              subtree: true,
+              attributes: true,
+              attributeFilter: ["style"],
+            });
+          }
         }
       }
       update();

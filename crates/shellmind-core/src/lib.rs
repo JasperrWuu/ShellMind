@@ -1,7 +1,7 @@
 //! Each session owns one transport at a time. The directory never waits for I/O.
 pub mod config;
 mod remote;
-use config::{Config, Store};
+use config::{Config, Repository, Store};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::{
     collections::HashMap,
@@ -125,11 +125,12 @@ impl Sessions {
         (cols, rows): (u16, u16),
         config: Config,
         secret: String,
-        store: Store,
+        store: impl Into<Repository>,
         emit: impl Fn(Event) -> bool + Send + Sync + 'static,
     ) -> Result<()> {
         config.validate()?;
         let initial = size(cols, rows)?;
+        let store = store.into();
         let Worker {
             rx,
             stop,
@@ -290,6 +291,25 @@ impl OutputWindow {
     }
 }
 
+fn shell_program(is_cmd: bool) -> Result<std::path::PathBuf> {
+    use std::{env, path::PathBuf};
+    let windows = PathBuf::from(env::var_os("SystemRoot").ok_or("无法找到 Windows")?);
+    if is_cmd {
+        return Ok(windows.join(r"System32\cmd.exe"));
+    }
+    // Resolve before changing the working directory. Never launch pwsh.exe
+    // just because a saved starting directory contains a file by that name.
+    let standard = env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"PowerShell\7"));
+    let path = env::var_os("PATH").unwrap_or_default();
+    Ok(standard
+        .into_iter()
+        .chain(env::split_paths(&path))
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("pwsh.exe"))
+        .find(|exe| exe.is_file())
+        .unwrap_or_else(|| windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")))
+}
+
 // Reader and writer must stay independent even while ClosePseudoConsole blocks.
 fn run(
     initial: PtySize,
@@ -299,19 +319,17 @@ fn run(
     mut stop: watch::Receiver<bool>,
     emit: &impl Fn(Event) -> bool,
 ) -> Result<()> {
-    let mut cmd = CommandBuilder::new(
-        std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("无法找到 Windows")?).join(
-            if is_cmd {
-                r"System32\cmd.exe"
-            } else {
-                r"System32\WindowsPowerShell\v1.0\powershell.exe"
-            },
-        ),
-    );
+    let mut cmd = CommandBuilder::new(shell_program(is_cmd)?);
     if is_cmd {
         cmd.arg("/d");
     } else {
-        cmd.args(["-NoLogo", "-NoProfile"]);
+        cmd.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NoExit",
+            "-Command",
+            include_str!("powershell.ps1"),
+        ]);
     }
     let dir = cwd
         .filter(|s| !s.trim().is_empty())

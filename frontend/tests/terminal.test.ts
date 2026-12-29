@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { nextTick } from "vue";
+import { prefs, scheme } from "../src/appearance";
 import { session } from "../src/terminal";
 import { defaults } from "../src/connections";
 
@@ -19,10 +21,19 @@ vi.mock("../src/scrollbar", () => ({ scrollbar: () => () => {} }));
 
 // Keep write callbacks separate from the parser batch boundary, just as xterm does.
 const write = vi.fn<(bytes: Uint8Array, done: () => void) => void>();
+const paste = vi.fn<(text: string) => void>();
+let options: { theme: Record<string, string> };
 let parsed: () => void;
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
+    get options() {
+      return options;
+    }
+    set options(value: typeof options) {
+      options = value;
+    }
     write = write;
+    paste = paste;
     onWriteParsed(fn: () => void) {
       parsed = fn;
     }
@@ -129,4 +140,48 @@ it("ignores late ready frames while cancellation waits for open to return", asyn
   expect(write).not.toHaveBeenCalled();
   await stopping;
   expect(t.state.status).toBe("已断开");
+});
+
+it("keeps a timed out stop read-only until the final frame and then permits reconnecting", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  t.paste("");
+  t.paste("display version");
+  vi.mocked(invoke).mockRejectedValueOnce("cleanup timed out");
+  await expect(t.stop(false)).rejects.toBe("cleanup timed out");
+  expect(t.state.status).toBe("正在断开");
+  t.paste("late clipboard");
+  deliver({ type: "end" });
+  expect(t.state.status).toBe("已断开");
+  t.connect();
+  expect(t.attempt()).toBe(2);
+  t.paste("not ready yet");
+  expect(paste).toHaveBeenCalledTimes(1);
+  expect(paste).toHaveBeenCalledWith("display version");
+  await t.stop(true);
+});
+
+it("updates the PowerShell ANSI palette in a running tab", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  try {
+    for (const index of [0, 1]) {
+      prefs.selected = index;
+      await nextTick();
+      const s = scheme.value;
+      expect(options.theme).toMatchObject({
+        background: s.background,
+        foreground: s.foreground,
+        white: s.foreground,
+        brightMagenta: s.keyword,
+        magenta: s.keyword,
+        brightGreen: s.date,
+        brightCyan: s.info,
+        brightRed: s.alert,
+      });
+    }
+  } finally {
+    prefs.selected = 0;
+    await t.stop(true);
+  }
 });

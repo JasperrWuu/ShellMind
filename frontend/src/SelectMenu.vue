@@ -22,7 +22,7 @@ const props = defineProps<{
     submit: (name: string) => Promise<T> | T;
   };
 }>();
-const emit = defineEmits<{ open: [] }>();
+const emit = defineEmits<{ open: []; manage: [] }>();
 const selected = defineModel<T>({ required: true });
 const choices = computed<Choice[]>(() =>
   props.options.map((item) =>
@@ -78,7 +78,15 @@ function place(event?: Event) {
   };
 }
 function outside(event: Event) {
-  if (!picker.value?.contains(event.target as Node)) close(false);
+  // WebView2 may focus the parent dialog when dragging a native scrollbar.
+  // Dismiss on outside presses or keyboard navigation, never on that focus reset.
+  if (event.composedPath().includes(picker.value!)) return;
+  if (
+    event.type === "focusin" &&
+    event.target === picker.value?.closest("dialog")
+  )
+    return;
+  close(false);
 }
 function detach() {
   document.removeEventListener("pointerdown", outside, true);
@@ -204,7 +212,7 @@ async function addItem() {
           spellcheck="false"
         />
         <p v-if="!filtered.length">无匹配项</p>
-        <div role="listbox" :aria-label="label">
+        <div role="listbox" tabindex="-1" :aria-label="label">
           <button
             v-for="item in filtered"
             :key="item.value"
@@ -226,6 +234,17 @@ async function addItem() {
             ><Icon v-if="selected === item.value" name="Check" />
           </button>
         </div>
+        <button
+          type="button"
+          v-if="sidebar"
+          class="add manage"
+          @click="
+            close();
+            emit('manage');
+          "
+        >
+          <Icon name="FolderOpen" />管理仓库
+        </button>
         <button
           type="button"
           v-if="create"
@@ -345,6 +364,8 @@ async function addItem() {
 }
 [role="listbox"] {
   overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
   max-height: 192px;
 }
 .locations [role="option"] {

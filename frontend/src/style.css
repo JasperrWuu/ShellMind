@@ -1,3 +1,11 @@
+:root {
+  --selection-motion: var(--selection-duration) cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --selection-motion: 0s;
+  }
+}
 * {
   box-sizing: border-box;
 }
@@ -154,7 +162,7 @@ aside[inert] {
 }
 @media (prefers-reduced-motion: no-preference) {
   aside {
-    transition: margin-left 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: margin-left var(--selection-motion);
   }
 }
 .title {
@@ -660,6 +668,13 @@ dialog {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.context {
+  inset: 0 auto auto 0;
+  transform: translate(
+    clamp(6px, var(--x), 100vw - 100% - 6px),
+    clamp(6px, var(--y), 100vh - 100% - 6px)
+  );
+}
 .context hr {
   border: 0;
   border-top: 1px solid var(--line);
@@ -680,6 +695,48 @@ dialog {
 }
 .danger button.primary:hover:enabled {
   background-color: color-mix(in srgb, var(--red), var(--ink) 18%);
+}
+.context kbd {
+  margin-left: auto;
+  font:
+    12px "Segoe UI",
+    sans-serif;
+  color: var(--muted);
+}
+.confirmation {
+  width: min(400px, 92vw);
+  padding: 22px;
+}
+.confirmation.compact {
+  width: min(312px, 92vw);
+}
+.confirmation h2 {
+  margin: 0;
+  line-height: 24px;
+  font-weight: 600;
+}
+.confirmation .actions {
+  border: none;
+  padding: 0;
+  margin-top: 24px;
+  gap: 8px;
+}
+.confirmation .actions button {
+  min-width: 80px;
+}
+.confirmation .actions .cancel {
+  border-color: var(--line);
+}
+.confirmation p {
+  line-height: 1.6;
+  margin: 12px 0 0;
+}
+.confirmation p:not([role="alert"], .target) {
+  color: var(--muted);
+}
+.confirmation .version {
+  margin: 4px 0 0 40px;
+  user-select: text;
 }
 .confirmation .target {
   padding: 10px 12px;

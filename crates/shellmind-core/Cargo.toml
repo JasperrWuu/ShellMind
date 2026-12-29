@@ -15,10 +15,10 @@ russh={version="0.67",default-features=false,features=[
 tokio-serial="5"
 rusqlite={version="0.37",features=["bundled"]}
 zeroize="1"
+tempfile="3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys={version="0.61",features=["Win32_Foundation","Win32_Security_Cryptography"]}
 
 [dev-dependencies]
 rand="0.10"
-tempfile="3"

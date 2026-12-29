@@ -40,6 +40,23 @@ const theme = computed(() => {
     blue: dark.value ? "#86B7F4" : "#275DA9",
   };
 });
+const powershellTheme = computed(() => {
+  const s = scheme.value;
+  return {
+    ...theme.value,
+    magenta: s.keyword,
+    cyan: s.info,
+    white: s.foreground,
+    brightBlack: dark.value ? "#BCBBB7" : "#6B6860",
+    brightRed: s.alert,
+    brightGreen: s.date,
+    brightYellow: s.info,
+    brightBlue: theme.value.blue,
+    brightMagenta: s.keyword,
+    brightCyan: s.info,
+    brightWhite: s.foreground,
+  };
+});
 
 export function session(initial: Profile) {
   const id = ++counter;
@@ -61,12 +78,18 @@ export function session(initial: Profile) {
   let term: Terminal | undefined, fit: FitAddon | undefined;
   let attempt = 0,
     opening = Promise.resolve(),
+    stopping = false,
     registered = false;
   const target = () => ({ session: id, attempt });
   function report(err: unknown) {
     state.error = String(err);
   }
   function ended(error?: string) {
+    // Native cleanup can time out before the worker's final frame arrives.
+    if (state.status === "正在断开") {
+      state.status = "已断开";
+      return;
+    }
     // Only this attempt's ready state counts. The old screen can still be
     // visible when a reconnect fails before it reaches the remote endpoint.
     if (state.status !== "正在连接" && state.status !== "已连接") return;
@@ -121,7 +144,11 @@ export function session(initial: Profile) {
         cursorBlink: prefs.blink,
         cursorStyle: prefs.shape,
         cursorInactiveStyle: prefs.shape,
-        theme: theme.value,
+        theme:
+          profile.config.kind === "Terminal" &&
+          profile.config.shell === "PowerShell"
+            ? powershellTheme.value
+            : theme.value,
       };
       if (term === x)
         nextTick(() => {
@@ -219,7 +246,10 @@ export function session(initial: Profile) {
     };
   }
   function connect(secret: string | null = null, updated?: Profile) {
-    if (attempt && ["正在连接", "已连接", "正在断开"].includes(state.status))
+    if (
+      stopping ||
+      (attempt && ["正在连接", "已连接", "正在断开"].includes(state.status))
+    )
       return;
     if (updated) Object.assign(profile, updated);
     const saved =
@@ -285,12 +315,18 @@ export function session(initial: Profile) {
   }
   async function stop(remove: boolean) {
     // Block late ready/trust frames immediately, even while open is pending.
+    stopping = true;
     state.status = "正在断开";
     state.challenge = null;
+    state.error = "";
     if (term) term.options.disableStdin = true;
-    await opening;
-    if (profile.config.kind === "RDP") await rdp.close();
-    if (registered) await invoke("stop", { target: target(), remove });
+    try {
+      await opening;
+      if (profile.config.kind === "RDP") await rdp.close();
+      if (registered) await invoke("stop", { target: target(), remove });
+    } finally {
+      stopping = false;
+    }
     state.status = "已断开";
     state.challenge = null;
     if (remove) {
@@ -318,6 +354,12 @@ export function session(initial: Profile) {
     },
     state,
     host,
+    attempt: () => attempt,
+    selection: () => term?.getSelection() ?? "",
+    selectAll: () => term?.selectAll(),
+    paste: (text: string) => {
+      if (text && state.status === "已连接") term?.paste(text);
+    },
     connect,
     stop,
     focus: () =>

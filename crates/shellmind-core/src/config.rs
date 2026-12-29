@@ -3,6 +3,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{net::IpAddr, path::PathBuf};
 mod credentials;
+mod repository;
+pub use repository::Repository;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "kind", deny_unknown_fields)]
@@ -147,17 +149,23 @@ fn db<T>(v: rusqlite::Result<T>) -> Result<T> {
 }
 impl Store {
     pub fn init(&self) -> Result<()> {
-        let c = self.conn()?;
+        let c = self.open(rusqlite::OpenFlags::default())?;
         db(c.execute_batch("BEGIN IMMEDIATE;
  CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER REFERENCES folders(id),name TEXT,normalized TEXT,UNIQUE(parent,normalized));
  INSERT OR IGNORE INTO folders VALUES(1,NULL,'Sessions','sessions');
  CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY AUTOINCREMENT,version INTEGER,folder INTEGER REFERENCES folders(id),name TEXT,options TEXT);
+ CREATE TABLE IF NOT EXISTS appearance(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS known_hosts(host TEXT,port INTEGER,key BLOB NOT NULL,PRIMARY KEY(host,port));
  CREATE TABLE IF NOT EXISTS profile_secrets(profile INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,protected BLOB NOT NULL);
  PRAGMA user_version=2;COMMIT;"))
     }
     fn conn(&self) -> Result<Connection> {
-        let c = db(Connection::open(&self.0))?;
+        // Only initialization may create a database. A detached volume or
+        // renamed file must not turn an ordinary read into a new empty store.
+        self.open(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+    }
+    fn open(&self, flags: rusqlite::OpenFlags) -> Result<Connection> {
+        let c = db(Connection::open_with_flags(&self.0, flags))?;
         db(c.execute_batch("PRAGMA foreign_keys=ON;"))?;
         let version: i64 = db(c.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
         if version > 2 {
@@ -166,7 +174,10 @@ impl Store {
         Ok(c)
     }
     pub fn catalog(&self) -> Result<Catalog> {
-        let c = self.conn()?;
+        let mut conn = self.conn()?;
+        // Read both lists from the same snapshot even when another instance
+        // is promoting the contents of a folder at the same time.
+        let c = db(conn.transaction())?;
         let mut stmt = db(c.prepare(
             "SELECT id,version,folder,name,options,profile IS NOT NULL
              FROM profiles LEFT JOIN profile_secrets ON profile=id ORDER BY id",
@@ -203,6 +214,63 @@ impl Store {
         )
         .map_err(|_| "无法创建目录，请检查同级重名或存储权限")?;
         Ok(c.last_insert_rowid())
+    }
+    pub fn rename_folder(&self, id: i64, name: String) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("请填写文件夹名称".into());
+        }
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE folders SET name=?,normalized=? WHERE id=? AND id>1",
+                params![name, name.to_lowercase(), id],
+            )
+            .map_err(|_| "无法重命名，请检查同级重名或存储权限")?;
+        if changed == 0 {
+            return Err("此文件夹不可修改".into());
+        }
+        Ok(())
+    }
+    pub fn delete_folder(&self, id: i64) -> Result<()> {
+        let mut conn = self.conn()?;
+        let tx = db(conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
+        let parent: i64 = tx
+            .query_row(
+                "SELECT parent FROM folders WHERE id=? AND id>1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "此文件夹不可删除")?;
+        db(tx.execute(
+            "UPDATE profiles SET folder=?,version=version+1 WHERE folder=?",
+            params![parent, id],
+        ))?;
+        // Release its name before promoting a child with that same name.
+        // A conflict with any other sibling still rolls back the whole move.
+        db(tx.execute("UPDATE folders SET parent=NULL WHERE id=?", [id]))?;
+        tx.execute(
+            "UPDATE folders SET parent=? WHERE parent=?",
+            params![parent, id],
+        )
+        .map_err(|_| "上一级已有同名文件夹，请先重命名子文件夹")?;
+        db(tx.execute("DELETE FROM folders WHERE id=?", [id]))?;
+        db(tx.commit())
+    }
+    pub fn appearance(&self) -> Result<Option<String>> {
+        db(self
+            .conn()?
+            .query_row("SELECT json FROM appearance WHERE id=1", [], |r| r.get(0))
+            .optional())
+    }
+    pub fn save_appearance(&self, json: String) -> Result<()> {
+        if !serde_json::from_str::<serde_json::Value>(&json).is_ok_and(|value| value.is_object()) {
+            return Err("外观配置无效".into());
+        }
+        db(self
+            .conn()?
+            .execute("INSERT OR REPLACE INTO appearance VALUES (1,?)", [json]))?;
+        Ok(())
     }
     pub fn save(&self, p: Profile) -> Result<Profile> {
         Ok(self.save_with_secret(p, None)?.profile)

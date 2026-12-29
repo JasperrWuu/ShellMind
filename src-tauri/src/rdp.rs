@@ -1,7 +1,7 @@
 //! Each control lives on the main STA, keyed by a single connection attempt.
 use shellmind_core::{
     Result,
-    config::{Config, SavedLogin, Store},
+    config::{Config, Repository, SavedLogin},
 };
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, ptr::null_mut};
 use tauri::WebviewWindow;
@@ -20,7 +20,16 @@ unsafe extern "C" {
         follow_window: bool,
     ) -> i32;
     fn sm_state(d: *mut c_void) -> i32;
-    fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32, clip: *const i32) -> i32;
+    fn sm_rect(
+        d: *mut c_void,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        clip: *const i32,
+        popup: *const i32,
+        modal: bool,
+    ) -> i32;
     fn sm_release(d: *mut c_void);
     #[cfg(test)]
     fn sm_probe(parent: *mut c_void) -> i32;
@@ -31,9 +40,16 @@ unsafe extern "C" {
 type MenuClip = [i32; 5];
 struct Desktop(*mut c_void);
 impl Desktop {
-    fn place(&self, [x, y, w, h]: [i32; 4], clip: Option<MenuClip>) -> Result<()> {
+    fn place(
+        &self,
+        [x, y, w, h]: [i32; 4],
+        clip: Option<MenuClip>,
+        popup: Option<MenuClip>,
+        modal: bool,
+    ) -> Result<()> {
         let region = clip.as_ref().map_or(std::ptr::null(), |r| r.as_ptr());
-        let code = unsafe { sm_rect(self.0, x, y, w, h, region) };
+        let nested = popup.as_ref().map_or(std::ptr::null(), |r| r.as_ptr());
+        let code = unsafe { sm_rect(self.0, x, y, w, h, region, nested, modal) };
         if code < 0 {
             return Err(format!("无法显示远程桌面窗口 (0x{code:08X})"));
         }
@@ -83,10 +99,12 @@ pub async fn rdp_open(
     config: Config,
     secret: Option<String>,
     saved: Option<SavedLogin>,
-    store: tauri::State<'_, Store>,
+    store: tauri::State<'_, Repository>,
     size: (i32, i32),
     rect: [i32; 4],
     clip: Option<MenuClip>,
+    popup: Option<MenuClip>,
+    modal: Option<bool>,
 ) -> Result<()> {
     config.validate()?;
     let secret = crate::connections::login_secret(&store, &config, secret, saved).await?;
@@ -119,7 +137,7 @@ pub async fn rdp_open(
         // sm_create returns a unique owner on success. No pointers cross the IPC boundary.
         unsafe { check(sm_create(parent.0, &mut raw))? };
         let d = Desktop(raw);
-        d.place(rect, clip)?;
+        d.place(rect, clip, popup, modal.unwrap_or(false))?;
         let mut password = wide(&secret);
         let code = unsafe {
             sm_connect(
@@ -129,7 +147,8 @@ pub async fn rdp_open(
                 wide(domain).as_ptr(),
                 wide(login).as_ptr(),
                 password.as_ptr(),
-                width.clamp(640, 8192),
+                // Match the native display-update channel's even width, including at fractional DPI.
+                width.clamp(640, 8192) & !1,
                 height.clamp(480, 8192),
                 resolution == "auto",
             )
@@ -147,12 +166,14 @@ pub async fn rdp_view(
     target: Target,
     rect: [i32; 4],
     clip: Option<MenuClip>,
+    popup: Option<MenuClip>,
+    modal: Option<bool>,
 ) -> Result<i32> {
     ui(window, move |_| {
         DESKTOPS.with(|map| {
             let map = map.borrow();
             let d = map.get(&target).ok_or("远程桌面已关闭")?;
-            d.place(rect, clip)?;
+            d.place(rect, clip, popup, modal.unwrap_or(false))?;
             Ok(unsafe { sm_state(d.0) })
         })
     })

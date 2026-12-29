@@ -17,7 +17,8 @@ import logo from "../../ShellMind-MVP/03-Assets/ShellMind-Cat.svg";
 
 import Connect from "./Connect.vue";
 import Appearance from "./Appearance.vue";
-import { settingsKey } from "./appearance";
+import { getVersion } from "@tauri-apps/api/app";
+import { flushAppearance, settingsKey } from "./appearance";
 import FolderPicker from "./FolderPicker.vue";
 import {
   protocols,
@@ -68,11 +69,12 @@ async function refresh() {
   catalog.value = await invoke<Catalog>("catalog");
 }
 const folderInput = ref<HTMLInputElement>();
-function beginFolder() {
+function beginFolder(parent = folder.value) {
+  menu.value = "";
   if (creatingBusy.value) return;
   creating.value = true;
   folderError.value = "";
-  creatingIn.value = folder.value;
+  creatingIn.value = parent;
   nextTick(() => folderInput.value?.focus());
 }
 function cancelFolder() {
@@ -196,6 +198,87 @@ function retry(t: Session) {
     connect(t.profile.config.kind, retryProfile, t);
   } else t.connect();
 }
+const selectedFolder = ref<Catalog["folders"][number]>();
+const rename = ref("");
+const details = ref("");
+async function showInfo(action: "about" | "repository") {
+  details.value = "";
+  show(action);
+  try {
+    const value = await (action === "about"
+      ? getVersion()
+      : invoke<string>("repository_path"));
+    if (mode.value === action) details.value = value;
+  } catch (e) {
+    if (mode.value === action) error.value = String(e);
+  }
+}
+function libraryMenu(e: MouseEvent) {
+  if (e.defaultPrevented || (e.target as HTMLElement).closest("input")) return;
+  popup(e);
+  menu.value = "library";
+}
+function folderMenu(e: MouseEvent, f: Catalog["folders"][number]) {
+  selectedFolder.value = f;
+  popup(e);
+  menu.value = "folder";
+}
+function editFolder(
+  f: Catalog["folders"][number],
+  action: "rename" | "deleteFolder",
+) {
+  selectedFolder.value = f;
+  rename.value = f[2];
+  show(action);
+  if (action === "rename")
+    nextTick(() => dialog.value?.querySelector("input")?.select());
+}
+const selection = ref("");
+function allowPaste(text: string) {
+  // Keep ordinary tabs, but reject terminal control codes and line separators.
+  if (!/[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]/.test(text)) return true;
+  showError("当前版本仅允许粘贴单行纯文本。");
+  return false;
+}
+function checkPaste(e: ClipboardEvent) {
+  if (
+    (e.target as HTMLElement).closest(".screen") &&
+    !allowPaste(e.clipboardData?.getData("text") ?? "")
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}
+function terminalMenu(e: MouseEvent, t: Session) {
+  if (t.profile.config.kind === "RDP") return;
+  selection.value = t.selection();
+  popup(e, t);
+  menu.value = "terminal";
+}
+async function terminalAction(action: "copy" | "paste" | "all", t: Session) {
+  menu.value = "";
+  t.focus();
+  if (action === "copy") return navigatorCopy(selection.value);
+  if (action === "all") return t.selectAll();
+  const attempt = t.attempt();
+  try {
+    const value = await navigator.clipboard.readText();
+    if (
+      current.value !== t ||
+      attempt !== t.attempt() ||
+      t.state.status !== "已连接" ||
+      !t.host.contains(document.activeElement) ||
+      menu.value ||
+      mode.value ||
+      form.value ||
+      settings.value
+    )
+      return;
+    if (value && allowPaste(value)) t.paste(value);
+  } catch {
+    notify("剪贴板不可用");
+  }
+}
 function profileMenu(e: MouseEvent, p: Profile) {
   saved.value = p;
   popup(e);
@@ -235,12 +318,16 @@ const side = ref(true),
   width = ref(258),
   search = ref(""),
   error = ref("");
+const root = ref<HTMLElement>();
 const dialog = ref<HTMLDialogElement>(),
   results = ref<HTMLElement>(),
   popupMenu = ref<HTMLElement>(),
   mode = ref(""),
   menu = ref(""),
-  pos = ref({ left: "", top: "" });
+  pos = ref({ "--x": "", "--y": "" });
+watch(menu, (value) => {
+  if (value !== "terminal") selection.value = "";
+});
 const searchIndex = computed(() =>
   catalog.value.profiles.map((p) =>
     (p.name + " " + address(p.config)).toLowerCase(),
@@ -278,19 +365,8 @@ function popup(e: MouseEvent, t?: Session) {
   const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
   const keyboard = !e.clientX && !e.clientY;
   pos.value = {
-    left:
-      Math.max(
-        6,
-        Math.min(innerWidth - 254, keyboard ? anchor.left : e.clientX),
-      ) + "px",
-    top:
-      Math.max(
-        6,
-        Math.min(
-          innerHeight - 196,
-          keyboard ? anchor.bottom + 4 : e.clientY + 8,
-        ),
-      ) + "px",
+    "--x": (keyboard ? anchor.left : e.clientX) + "px",
+    "--y": (keyboard ? anchor.bottom + 4 : e.clientY + 8) + "px",
   };
   menu.value = t ? "tab" : "new";
   nextTick(() =>
@@ -331,6 +407,20 @@ function showError(e: unknown) {
   error.value = String(e);
 }
 const busy = ref(false);
+const prompts = {
+  delete: ["删除已保存的会话？", "删除会话", "Trash2"],
+  deleteFolder: ["删除文件夹？", "删除文件夹", "Trash2"],
+  rename: ["重命名文件夹", "保存", "Pencil"],
+  exit: ["退出 ShellMind？", "退出", ""],
+  close: ["关闭会话标签？", "关闭", ""],
+  disconnect: ["断开当前连接？", "断开连接", "Unplug"],
+  repository: ["管理仓库", "选择文件夹", "FolderOpen"],
+  about: ["ShellMind", "复制版本号", ""],
+  error: ["提示", "", "CircleAlert"],
+};
+const prompt = computed(
+  () => prompts[mode.value as keyof typeof prompts] ?? prompts.error,
+);
 const settings = ref(false);
 function openSettings() {
   menu.value = "";
@@ -351,12 +441,21 @@ watch(
 watch(
   [tabs, current, mode, menu, form, settings],
   () => {
+    // The compact exit confirmation can open over a larger, centered dialog.
+    // Preserve the larger cutout so native RDP cannot paint over either one.
+    const overlay =
+      form.value || settings.value
+        ? root.value?.querySelector<HTMLDialogElement>(
+            "dialog.connect, dialog.appearance",
+          )
+        : mode.value
+          ? dialog.value
+          : menu.value === "find"
+            ? results.value
+            : popupMenu.value;
     for (const t of tabs.value)
       if (t.profile.config.kind === "RDP")
-        t.rdp.cover(
-          t !== current.value || !!mode.value || !!form.value || settings.value,
-          (menu.value === "find" ? results.value : popupMenu.value) ?? null,
-        );
+        t.rdp.cover(t !== current.value, overlay ?? null);
   },
   { flush: "post" },
 );
@@ -382,6 +481,7 @@ async function requestExit() {
   }
   busy.value = true;
   try {
+    await flushAppearance();
     await win.destroy();
   } catch (e) {
     showError(e);
@@ -393,6 +493,43 @@ async function confirm() {
   if (busy.value) return;
   busy.value = true;
   try {
+    error.value = "";
+    if (mode.value === "repository") {
+      const saveError = await flushAppearance();
+      if (saveError) {
+        error.value = saveError;
+        return;
+      }
+      const path = await invoke<string | null>("relocate_repository");
+      if (path) {
+        dismiss();
+        notify("仓库位置已更新");
+      }
+      return;
+    }
+    if (mode.value === "about") {
+      const value = details.value;
+      dismiss();
+      await navigatorCopy(value);
+      return;
+    }
+    if (
+      (mode.value === "rename" || mode.value === "deleteFolder") &&
+      selectedFolder.value
+    ) {
+      const [id, parent] = selectedFolder.value;
+      if (mode.value === "rename") {
+        await invoke("rename_folder", { id, name: rename.value.trim() });
+      } else {
+        await invoke("delete_folder", { id });
+        expanded.value.delete(id);
+        if (folder.value === id) folder.value = parent;
+        if (creatingIn.value === id) cancelFolder();
+      }
+      await refresh();
+      dismiss();
+      return;
+    }
     if (mode.value === "delete" && saved.value) {
       await erase(saved.value);
       dismiss();
@@ -400,6 +537,7 @@ async function confirm() {
     }
     if (mode.value === "exit") {
       await Promise.all(tabs.value.map((t) => t.stop(false)));
+      await flushAppearance();
       await win.destroy();
       return;
     }
@@ -500,20 +638,11 @@ function shortcut(e: KeyboardEvent) {
 </script>
 <template>
   <div
+    ref="root"
     class="window"
+    @contextmenu.prevent
     @pointerdown="menu = ''"
-    @paste.capture="
-      (e) => {
-        if (
-          (e.target as HTMLElement).closest('.screen') &&
-          /[\r\n\x1b]/.test(e.clipboardData?.getData('text') || '')
-        ) {
-          e.preventDefault();
-          e.stopPropagation();
-          showError('当前版本仅允许粘贴单行纯文本。');
-        }
-      }
-    "
+    @paste.capture="checkPaste"
   >
     <header data-tauri-drag-region>
       <img :src="logo" alt="" width="25" height="25" />ShellMind
@@ -583,11 +712,17 @@ function shortcut(e: KeyboardEvent) {
         </section>
         <div class="sessions">
           Sessions
-          <button title="新建文件夹" @click="beginFolder">
+          <button title="新建文件夹" @click="beginFolder()">
             <Icon name="FolderPlus" />
           </button>
         </div>
-        <RowList class="library" ref="library" :items="rows" :row-key="rowKey">
+        <RowList
+          class="library"
+          @contextmenu="libraryMenu"
+          ref="library"
+          :items="rows"
+          :row-key="rowKey"
+        >
           <template #header>
             <form v-if="creating" @submit.prevent="newFolder">
               <input
@@ -614,6 +749,9 @@ function shortcut(e: KeyboardEvent) {
               }"
               :aria-expanded="expanded.has(f[0])"
               @click="toggleFolder(f[0], f[1])"
+              @contextmenu.prevent="folderMenu($event, f)"
+              @keydown.f2.prevent="editFolder(f, 'rename')"
+              @keydown.delete.prevent="editFolder(f, 'deleteFolder')"
               @keydown.right.prevent="
                 !expanded.has(f[0]) && toggleFolder(f[0], f[1])
               "
@@ -651,8 +789,13 @@ function shortcut(e: KeyboardEvent) {
             :catalog="catalog"
             :model-value="scope"
             @update:model-value="filterFolder"
+            @manage="showInfo('repository')"
           />
-          <button disabled title="帮助">
+          <button
+            title="关于 ShellMind"
+            aria-label="查看产品版本"
+            @click="showInfo('about')"
+          >
             <Icon name="CircleHelp" /></button
           ><button
             title="设置"
@@ -674,9 +817,10 @@ function shortcut(e: KeyboardEvent) {
         />
       </aside>
       <article>
-        <nav>
+        <nav @contextmenu.self.prevent="popup($event)">
           <div
             class="strip"
+            @contextmenu.self.prevent="popup($event)"
             @wheel.prevent="
               ($event.currentTarget as HTMLElement).scrollLeft += $event.deltaY
             "
@@ -729,7 +873,11 @@ function shortcut(e: KeyboardEvent) {
             desktop: t.profile.config.kind === 'RDP',
           }"
         >
-          <div class="terminal-host" :ref="(el) => attach(el, t)" />
+          <div
+            class="terminal-host"
+            :ref="(el) => attach(el, t)"
+            @contextmenu.prevent="terminalMenu($event, t)"
+          />
           <ConnectionState
             :tab="t"
             @copy="navigatorCopy"
@@ -746,7 +894,9 @@ function shortcut(e: KeyboardEvent) {
             ><span class="endpoint" :title="address(current.profile.config)">{{
               address(current.profile.config)
             }}</span
-            ><em v-if="current.profile.config.kind === 'RDP'">远程桌面</em
+            ><em v-if="current.profile.config.kind === 'RDP'" role="status">{{
+              toast || "远程桌面"
+            }}</em
             ><template v-else-if="current.state.cols && current.state.rows"
               ><em>UTF-8</em
               ><span
@@ -758,7 +908,11 @@ function shortcut(e: KeyboardEvent) {
       </article>
     </main>
     <div
-      v-if="['new', 'tab', 'profile'].includes(menu)"
+      v-if="
+        ['new', 'tab', 'profile', 'folder', 'terminal', 'library'].includes(
+          menu,
+        )
+      "
       ref="popupMenu"
       class="menu context"
       :style="pos"
@@ -774,6 +928,40 @@ function shortcut(e: KeyboardEvent) {
           <Icon :name="icon" />{{ name }}
         </button></template
       >
+      <template v-else-if="menu === 'terminal' && chosen">
+        <button :disabled="!selection" @click="terminalAction('copy', chosen)">
+          <Icon name="Copy" />复制
+        </button>
+        <button
+          :disabled="chosen.state.status !== '已连接'"
+          @click="terminalAction('paste', chosen)"
+        >
+          <Icon name="TextCursorInput" />粘贴
+        </button>
+        <button @click="terminalAction('all', chosen)">
+          <Icon name="ListChecks" />全选
+        </button>
+      </template>
+      <template v-else-if="menu === 'library'">
+        <button @click="beginFolder(scope)">
+          <Icon name="FolderPlus" />新建文件夹
+        </button>
+      </template>
+      <template v-else-if="menu === 'folder' && selectedFolder">
+        <button @click="beginFolder(selectedFolder[0])">
+          <Icon name="FolderPlus" />新建子文件夹
+        </button>
+        <button @click="editFolder(selectedFolder, 'rename')">
+          <Icon name="Pencil" />重命名<kbd>F2</kbd>
+        </button>
+        <hr />
+        <button
+          class="destructive"
+          @click="editFolder(selectedFolder, 'deleteFolder')"
+        >
+          <Icon name="Trash2" />删除文件夹<kbd>Del</kbd>
+        </button>
+      </template>
       <template v-else-if="menu === 'profile' && saved"
         ><button @click="launch(saved)"><Icon name="Plug" />连接</button
         ><button @click="connect(saved.config.kind, saved, undefined, true)">
@@ -824,79 +1012,87 @@ function shortcut(e: KeyboardEvent) {
         current?.focus();
       "
     />
-    <div v-if="toast" role="status" class="toast">{{ toast }}</div>
+    <div
+      v-if="toast && current?.profile.config.kind !== 'RDP'"
+      role="status"
+      class="toast"
+    >
+      {{ toast }}
+    </div>
     <dialog
       ref="dialog"
       class="confirmation"
-      :class="{ danger: mode !== 'error' }"
+      :class="{
+        danger: [
+          'delete',
+          'deleteFolder',
+          'disconnect',
+          'close',
+          'exit',
+        ].includes(mode),
+        compact: mode === 'close' || mode === 'exit',
+      }"
       aria-labelledby="confirmation-title"
       @cancel.prevent="!busy && dismiss()"
     >
       <h2 id="confirmation-title">
-        <Icon
-          :name="
-            mode === 'delete'
-              ? 'Trash2'
-              : mode === 'disconnect'
-                ? 'Unplug'
-                : 'CircleAlert'
-          "
-        />{{
-          mode === "delete"
-            ? "删除已保存的会话？"
-            : mode === "exit"
-              ? "退出 ShellMind？"
-              : mode === "close"
-                ? "断开并关闭标签？"
-                : mode === "disconnect"
-                  ? "断开当前连接？"
-                  : "提示"
-        }}<button title="关闭" :disabled="busy" @click="dismiss">
-          <Icon name="X" />
-        </button>
+        <img
+          v-if="mode === 'about'"
+          :src="logo"
+          alt=""
+          width="30"
+          height="30"
+        />
+        <Icon v-else-if="prompt[2]" :name="prompt[2]" />{{ prompt[0] }}
       </h2>
-      <p v-if="mode === 'delete' && saved" class="target">
-        {{ describeProfile(saved) }}
-      </p>
-      <p v-else-if="chosen && mode !== 'error'" class="target">
-        {{ describeProfile(chosen.profile) || chosen.label }}
-      </p>
-      <p v-if="mode === 'delete'">
-        仅移除此会话的保存记录，当前连接会保留。删除后无法撤销。
-      </p>
-      <p v-else-if="mode === 'disconnect'">
-        将结束连接，保留会话配置和当前标签。
-      </p>
-      <p v-else-if="mode !== 'error'">
-        将结束
-        {{
-          mode === "exit"
-            ? tabs
-                .filter(live)
-                .map((t) => t.label)
-                .join("、")
-            : chosen?.label
-        }}
-        的连接。
-      </p>
+      <p v-if="mode === 'about'" class="version">版本 {{ details || "…" }}</p>
+      <template v-else-if="mode === 'repository'">
+        <p>此处保存会话、加密凭据、SSH 信任记录和外观设置。</p>
+        <p class="target">{{ details || "正在读取仓库位置…" }}</p>
+        <p>选定新位置后立即复制并切换。原仓库保留为备份。</p>
+      </template>
+      <label v-else-if="mode === 'rename'"
+        >文件夹名称
+        <input
+          v-model="rename"
+          :disabled="busy"
+          @keydown.enter.prevent="
+            !$event.isComposing && rename.trim() && confirm()
+          "
+        />
+      </label>
+      <template v-else-if="mode === 'deleteFolder' && selectedFolder">
+        <p class="target">{{ selectedFolder[2] }}</p>
+        <p>会话和子文件夹将移到上一级目录。</p>
+      </template>
+      <template v-else-if="mode === 'delete' && saved">
+        <p class="target">{{ describeProfile(saved) }}</p>
+        <p>仅移除此会话的保存记录，当前连接会保留。删除后无法撤销。</p>
+      </template>
+      <template v-else-if="mode === 'disconnect' && chosen">
+        <p class="target">
+          {{ describeProfile(chosen.profile) || chosen.label }}
+        </p>
+        <p>将结束连接，保留会话配置和当前标签。</p>
+      </template>
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="actions">
         <button class="cancel" :disabled="busy" @click="dismiss">
-          {{ mode === "error" ? "关闭" : "取消" }}</button><button
-          v-if="mode !== 'error'"
+          {{
+            ["error", "about", "repository"].includes(mode) ? "关闭" : "取消"
+          }}
+        </button>
+        <button
+          v-if="prompt[1]"
           class="primary"
-          :disabled="busy"
+          :disabled="
+            busy ||
+            (mode === 'rename' && !rename.trim()) ||
+            ((mode === 'about' || mode === 'repository') && !details)
+          "
           @click="confirm"
         >
-          {{
-            mode === "delete"
-              ? "删除会话"
-              : mode === "exit"
-                ? "退出"
-                : mode === "close"
-                  ? "断开并关闭"
-                  : "断开连接"
-          }}
+          {{ prompt[1] }}
         </button>
       </div>
     </dialog>

@@ -1,5 +1,10 @@
-import { computed, reactive, ref, watch, watchEffect } from "vue";
-import { colors, typography } from "../../ShellMind-MVP/05-Spec/tokens.json";
+import { invoke } from "@tauri-apps/api/core";
+import { computed, nextTick, reactive, ref, watch, watchEffect } from "vue";
+import {
+  colors,
+  typography,
+  timingMs,
+} from "../../ShellMind-MVP/05-Spec/tokens.json";
 
 export const colorNames = {
   background: "背景",
@@ -105,14 +110,7 @@ export function readAppearance(raw: string | null) {
   return state;
 }
 export const storageError = ref("");
-function load() {
-  try {
-    return readAppearance(localStorage.getItem(storageKey));
-  } catch {
-    return readAppearance(null);
-  }
-}
-export const prefs = reactive(load());
+export const prefs = reactive(readAppearance(null));
 export const scheme = computed(() => prefs.schemes[prefs.selected]);
 export const fontFamily = computed(() =>
   [...new Set([prefs.font, ...typography.terminal])]
@@ -180,18 +178,86 @@ const night = {
   disabledInk: "#94969B",
   green: "#83CB9F",
 };
-export function installAppearance() {
-  watch(prefs, () => {
+let saving = Promise.resolve();
+let pending: string | undefined;
+let readFailed = false;
+let retrySave = false;
+let importing = false;
+export async function flushAppearance() {
+  // A change and an exit/relocation request can occur in the same Vue tick.
+  await nextTick();
+  await saving;
+  if (retrySave) {
+    queueSave();
+    await saving;
+  }
+  return readFailed || retrySave ? storageError.value : "";
+}
+
+export async function restoreAppearance() {
+  storageError.value = "";
+  readFailed = retrySave = importing = false;
+  let json: string | null;
+  try {
+    json = await invoke<string | null>("load_appearance");
+  } catch {
+    // Never replace an unreadable repository's custom palettes with defaults.
+    readFailed = true;
+    storageError.value = "外观读取失败，当前更改仅本次有效。请检查仓库并重启。";
+    return;
+  }
+  if (json) {
+    Object.assign(prefs, readAppearance(json));
+    return;
+  }
+  try {
+    const legacy = localStorage.getItem(storageKey);
+    if (!legacy) return;
+    Object.assign(prefs, readAppearance(legacy));
+    importing = true;
+    queueSave();
+    await saving;
+  } catch {
+    storageError.value = "无法访问旧版外观设置。";
+  }
+}
+
+// Keep at most one pending snapshot while dragging a slider. Older writes
+// cannot finish after a newer write and roll the next launch back.
+async function savePending() {
+  while (pending) {
+    const json = pending;
+    pending = undefined;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(prefs));
+      await invoke("save_appearance", { json });
+      retrySave = false;
       storageError.value = "";
     } catch {
+      retrySave = true;
       storageError.value = "无法保存外观设置，当前更改仅本次有效。";
+      continue;
     }
-  });
+    if (importing) {
+      importing = false;
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {
+        // The repository already owns this snapshot. Cleanup is optional.
+      }
+    }
+  }
+}
+function queueSave() {
+  if (readFailed) return;
+  if (!pending) saving = saving.then(savePending);
+  pending = JSON.stringify(prefs);
+}
+export function installAppearance() {
+  watch(prefs, queueSave);
   watchEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("dark", dark.value);
+    root.style.setProperty("--selection-duration", timingMs.selection + "ms");
     const palette = { ...colors, ...(dark.value ? night : {}) };
     for (const [k, v] of Object.entries(palette))
       root.style.setProperty("--" + k, v);

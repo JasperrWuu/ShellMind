@@ -1,4 +1,6 @@
 #include <windows.h>
+#include <commctrl.h>
+#include <dwmapi.h>
 
 using FontVisitor = void (*)(const wchar_t*, int, void*);
 struct FontQuery { FontVisitor visit; void* context; };
@@ -21,46 +23,45 @@ extern "C" void sm_fonts(FontVisitor visit, void* context) {
     ReleaseDC(nullptr,dc);
 }
 
-// Keep the borderless client aligned with WebView2. A window region shapes
-// the actual HWND (including native children) without adding a shadow frame.
-extern "C" bool sm_window_corners(HWND window, bool fullscreen) {
-    if (IsIconic(window)) return true;
-    RECT bounds{};
-    if (!GetWindowRect(window, &bounds)) return false;
-    int width = bounds.right - bounds.left;
-    int height = bounds.bottom - bounds.top;
-    if (width <= 0 || height <= 0) return true;
-    HRGN current = CreateRectRgn(0, 0, 0, 0);
-    if (!current) return false;
-    bool hasRegion = GetWindowRgn(window, current) != ERROR;
-    if (fullscreen || IsZoomed(window)) {
-        DeleteObject(current);
-        return !hasRegion || SetWindowRgn(window, nullptr, TRUE);
+// Keep Tao's activation and resize handling. Its borderless window still has
+// WS_CAPTION for snap/resize, so DefWindowProc must not repaint the old frame
+// when the ActiveX child gains or loses focus.
+static LRESULT CALLBACK borderless(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                   UINT_PTR id, DWORD_PTR) {
+    switch (msg) {
+        case WM_NCPAINT: return 0;
+        case WM_NCACTIVATE:
+            if (!IsIconic(hwnd)) lp = -1;
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd,borderless,id);
+            break;
     }
-    int diameter = MulDiv(16, GetDpiForWindow(window), 96);
-    HRGN rounded = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
-    bool unchanged = hasRegion && rounded && EqualRgn(current, rounded);
-    DeleteObject(current);
-    if (!rounded) return false;
-    // SetWindowRgn sends window-position messages and owns the region on success.
-    if (!unchanged && SetWindowRgn(window, rounded, TRUE)) return true;
-    DeleteObject(rounded);
-    return unchanged;
+    return DefSubclassProc(hwnd,msg,wp,lp);
+}
+
+// Windows 11 compositing supplies antialiased corners. Older compositors
+// retain a square client instead of a jagged 1-bit window region.
+static constexpr auto corners = static_cast<DWMWINDOWATTRIBUTE>(33);
+static constexpr auto borderColor = static_cast<DWMWINDOWATTRIBUTE>(34);
+extern "C" bool sm_window_corners(HWND window, bool fullscreen) {
+    if (!SetWindowSubclass(window,borderless,1,0)) return false;
+    if (IsIconic(window)) return true;
+    const DWORD style = fullscreen || IsZoomed(window) ? 1 : 2;
+    const COLORREF none = 0xfffffffe;
+    DwmSetWindowAttribute(window,borderColor,&none,sizeof(none));
+    DwmSetWindowAttribute(window,corners,&style,sizeof(style));
+    return true;
 }
 
 extern "C" bool sm_probe_corners(HWND window) {
-    RECT rect{};
-    if (!GetWindowRect(window, &rect)) return false;
-    int right = rect.right - rect.left - 1, bottom = rect.bottom - rect.top - 1;
-    HRGN region = CreateRectRgn(0, 0, 0, 0);
-    if (!region) return false;
-    bool ok = GetWindowRgn(window, region) == COMPLEXREGION &&
-        !PtInRegion(region, 0, 0) && !PtInRegion(region, right, 0) &&
-        !PtInRegion(region, 0, bottom) && !PtInRegion(region, right, bottom) &&
-        PtInRegion(region, right / 2, 0) && PtInRegion(region, right, bottom / 2) &&
-        PtInRegion(region, right / 2, bottom) && PtInRegion(region, 0, bottom / 2) &&
-        sm_window_corners(window, true) && GetWindowRgn(window, region) == ERROR &&
-        sm_window_corners(window, false) && GetWindowRgn(window, region) == COMPLEXREGION;
-    DeleteObject(region);
-    return ok;
+    DWORD_PTR data{};
+    if (!GetWindowSubclass(window,borderless,1,&data)) return false;
+    DWORD style{};
+    bool supported = SUCCEEDED(DwmGetWindowAttribute(window,corners,&style,sizeof(style)));
+    if (supported && style != 2) return false;
+    if (!sm_window_corners(window,true)) return false;
+    if (supported && (FAILED(DwmGetWindowAttribute(window,corners,&style,sizeof(style))) || style != 1))
+        return false;
+    return sm_window_corners(window,false);
 }
