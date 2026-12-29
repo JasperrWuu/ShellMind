@@ -2,7 +2,7 @@ use super::{
     Action, Arc, AtomicBool, Config, Duration, Event, Instant, Ordering, PtySize, Result, Store,
     mpsc,
 };
-use russh::{ChannelMsg, client, keys::*};
+use russh::{AlgorithmKind, ChannelMsg, cipher, client, kex, keys::*};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -14,6 +14,80 @@ mod telnet;
 use telnet::Telnet;
 type Sink = Arc<dyn Fn(Event) -> bool + Send + Sync>;
 const LIMIT: Duration = Duration::from_secs(15);
+fn ssh_options() -> client::Config {
+    let mut options = client::Config::default();
+    options.keepalive_interval = Some(Duration::from_secs(30));
+    options.keepalive_max = 3;
+    // Some appliances support only NIST ECDH or AES-128-GCM. russh does
+    // not advertise these even when the corresponding features are built.
+    let pref = &mut options.preferred;
+    pref.kex.to_mut().extend([
+        kex::ECDH_SHA2_NISTP256,
+        kex::ECDH_SHA2_NISTP384,
+        kex::ECDH_SHA2_NISTP521,
+        kex::DH_G16_SHA512,
+    ]);
+    pref.cipher.to_mut().push(cipher::AES_128_GCM);
+    // Keep previously trusted RSA-SHA2 hosts on the same host key even
+    // when they also offer a newly supported ECDSA key.
+    pref.key.to_mut().sort_by_key(|algo| match algo {
+        Algorithm::Ed25519 => 0,
+        Algorithm::Rsa { hash: Some(_) } => 1,
+        Algorithm::Ecdsa { .. } => 2,
+        _ => 3,
+    });
+    options
+}
+
+fn ssh_connect_error(err: russh::Error) -> String {
+    use russh::Error::*;
+    match err {
+        NoCommonAlgo { kind, theirs, .. } => {
+            let name = match kind {
+                AlgorithmKind::Kex => "密钥交换",
+                AlgorithmKind::Key => "主机密钥",
+                AlgorithmKind::Cipher => "加密",
+                AlgorithmKind::Mac => "消息认证",
+                AlgorithmKind::Compression => "压缩",
+            };
+            // The peer's offer is untrusted. Only render short algorithm names.
+            let offered = theirs
+                .into_iter()
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.len() <= 64
+                        && s.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"@._+-".contains(&c))
+                })
+                .take(5)
+                .collect::<Vec<_>>();
+            let mut msg = format!("SSH 握手失败，双方没有共同的{name}算法");
+            if !offered.is_empty() {
+                msg.push_str(&format!("（对端提供 {}）", offered.join("、")));
+            }
+            msg
+        }
+        Version => "对端未返回有效的 SSH 版本，请检查服务和端口".into(),
+        UnknownKey | WrongServerSig | Signature(_) => "SSH 主机密钥或签名验证失败".into(),
+        Disconnect | HUP => "SSH 握手期间对端关闭了连接".into(),
+        IO(e) => format!("SSH 连接失败，{e}"),
+        StrictKeyExchangeViolation { .. } => "SSH 对端未遵循严格密钥交换协议".into(),
+        _ => format!("SSH 握手失败，{err}"),
+    }
+}
+
+#[test]
+fn ssh_negotiation_error_shows_only_safe_algorithm_names() {
+    let message = ssh_connect_error(russh::Error::NoCommonAlgo {
+        kind: AlgorithmKind::Kex,
+        ours: vec![],
+        theirs: vec!["unknown-alg@example.com".into(), "malformed\r\n".into()],
+    });
+    assert!(message.contains("密钥交换"));
+    assert!(message.contains("unknown-alg@example.com"));
+    assert!(!message.contains("malformed"));
+}
+
 type Challenge = (Vec<u8>, String, String, oneshot::Sender<bool>);
 struct Verify(Option<oneshot::Sender<Challenge>>);
 impl client::Handler for Verify {
@@ -82,17 +156,23 @@ impl Connection {
         key: Option<String>,
         secret: String,
     ) -> Result<Transport> {
-        let mut options = client::Config::default();
-        options.keepalive_interval = Some(Duration::from_secs(30));
-        options.keepalive_max = 3;
         let (tx, request) = oneshot::channel();
-        let connect = client::connect(Arc::new(options), (host.as_str(), port), Verify(Some(tx)));
+        let connect = client::connect(
+            Arc::new(ssh_options()),
+            (host.as_str(), port),
+            Verify(Some(tx)),
+        );
         tokio::pin!(connect);
         // The host-key callback cannot complete until this specific handshake is approved.
         let (blob, algorithm, fp, reply) = tokio::select! {
-        _=sleep(LIMIT)=>return Err("SSH 连接超时".into()),
-        _=&mut connect=>return Err("SSH 连接失败，请核对主机、端口和服务".into()),
-        r=request=>r.map_err(|_|"SSH 握手失败")?
+            _ = sleep(LIMIT) => return Err("SSH 连接超时".into()),
+            result = &mut connect => {
+                result.map_err(ssh_connect_error)?;
+                return Err("SSH 未收到主机密钥，已停止连接".into());
+            }
+            // On failure the callback sender may drop before connect finishes.
+            // Ignore that cancellation and let connect report the actual cause.
+            Ok(challenge) = request => challenge,
         };
         if !self.store.trusted(&host, port, &blob, false)? {
             if !(self.emit)(Event::Trust(algorithm, fp)) {
@@ -116,15 +196,28 @@ impl Connection {
         }
         reply.send(true).map_err(|_| "SSH 握手中断")?;
         timeout(LIMIT, async {
-            let mut session = connect.await.map_err(|_| "SSH 握手失败")?;
+            let mut session = connect.await.map_err(ssh_connect_error)?;
             let auth = if let Some(path) = key {
-                let k = load_secret_key(path, (!secret.is_empty()).then_some(secret.as_str()))
-                    .map_err(|_| "无法读取私钥，请检查文件和口令")?;
-                let alg = session
-                    .best_supported_rsa_hash()
-                    .await
-                    .map_err(|_| "无法协商签名算法")?
-                    .flatten();
+                let passphrase = zeroize::Zeroizing::new(secret);
+                let k = load_secret_key(
+                    path,
+                    (!passphrase.is_empty()).then_some(passphrase.as_str()),
+                )
+                .map_err(|err| match err {
+                    Error::IO(_) => "无法读取 SSH 私钥，请检查文件路径和权限",
+                    Error::KeyIsEncrypted => "SSH 私钥已加密，请输入私钥口令",
+                    _ => "无法载入 SSH 私钥，请检查文件格式和私钥口令",
+                })?;
+                drop(passphrase);
+                let alg = if k.algorithm().is_rsa() {
+                    session
+                        .best_supported_rsa_hash()
+                        .await
+                        .map_err(|_| "无法协商签名算法")?
+                        .flatten()
+                } else {
+                    None
+                };
                 session
                     .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(k), alg))
                     .await

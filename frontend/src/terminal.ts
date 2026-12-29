@@ -161,19 +161,30 @@ export function session(initial: Profile) {
     layout();
     if (host.clientWidth && !document.querySelector("dialog[open]")) x.focus();
   }
-  function connect(secret = "", updated?: Profile) {
+  function connect(secret: string | null = null, updated?: Profile) {
     if (updated) Object.assign(profile, updated);
+    const saved =
+      secret === null && profile.hasSecret
+        ? { id: profile.id, version: profile.version }
+        : undefined;
     state.challenge = null;
     const dest = { session: id, attempt: ++attempt };
     state.status = "正在连接";
     state.error = "";
     if (profile.config.kind === "RDP") {
       opening = rdp
-        .start(dest.attempt, profile.config, secret, (value, error) => {
-          if (attempt !== dest.attempt || state.status === "正在断开") return;
-          state.status = value === 1 ? "已连接" : error ? "连接失败" : "已断开";
-          state.error = error || "";
-        })
+        .start(
+          dest.attempt,
+          profile.config,
+          secret,
+          (value, error) => {
+            if (attempt !== dest.attempt || state.status === "正在断开") return;
+            state.status =
+              value === 1 ? "已连接" : error ? "连接失败" : "已断开";
+            state.error = error || "";
+          },
+          saved,
+        )
         .catch((e) => {
           state.status = "连接失败";
           report(e);
@@ -224,6 +235,7 @@ export function session(initial: Profile) {
       size: [state.cols || 100, state.rows || 30],
       config: JSON.parse(JSON.stringify(profile.config)),
       secret,
+      saved,
       channel,
     })
       .then(() => {

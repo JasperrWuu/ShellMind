@@ -29,6 +29,7 @@ export type Config =
 export type Profile = {
   id: number;
   version: number;
+  hasSecret?: boolean;
   name: string;
   folder: number;
   config: Config;
@@ -58,7 +59,7 @@ export function defaults(kind: Kind, folder: number): Profile {
     Serial: {
       kind: "Serial",
       device: "",
-      baud: 115200,
+      baud: 9600,
       bits: 8,
       stops: 1,
       flow: "None",
@@ -66,6 +67,49 @@ export function defaults(kind: Kind, folder: number): Profile {
     },
   };
   return { id: 0, version: 0, name: "", folder, config: configs[kind] };
+}
+type Folder = Catalog["folders"][number];
+type Row =
+  | { depth: number; folder: Folder; profile?: never }
+  | { depth: number; profile: Profile; folder?: never };
+
+// The picker shows all folders. The sidebar starts below Sessions and
+// includes profiles only in expanded branches.
+export function treeRows(c: Catalog, expanded?: Set<number>) {
+  const folders = new Map<number, Folder[]>();
+  const profiles = new Map<number, Profile[]>();
+  for (const f of c.folders) {
+    if (!folders.has(f[1])) folders.set(f[1], []);
+    folders.get(f[1])!.push(f);
+  }
+  if (expanded)
+    for (const p of c.profiles) {
+      if (!profiles.has(p.folder)) profiles.set(p.folder, []);
+      profiles.get(p.folder)!.push(p);
+    }
+  const rows: Row[] = [];
+  function visit(parent: number, depth: number) {
+    for (const folder of folders.get(parent) ?? []) {
+      rows.push({ depth, folder });
+      if (!expanded || expanded.has(folder[0])) visit(folder[0], depth + 1);
+    }
+    for (const profile of profiles.get(parent) ?? [])
+      rows.push({ depth, profile });
+  }
+  visit(expanded ? 1 : 0, 0);
+  return rows;
+}
+
+export function sameLogin(a: Config, b: Config) {
+  return (
+    "host" in a &&
+    "host" in b &&
+    a.kind === b.kind &&
+    a.host === b.host &&
+    a.port === b.port &&
+    a.user === b.user &&
+    (a.kind !== "SSH" || (b.kind === "SSH" && a.key === b.key))
+  );
 }
 export function pathOf(c: Catalog, id: number): string {
   const names: string[] = [];

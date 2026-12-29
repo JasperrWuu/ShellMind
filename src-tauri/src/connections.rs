@@ -7,8 +7,12 @@ pub fn catalog(store: State<Store>) -> Result<Catalog> {
     store.catalog()
 }
 #[tauri::command]
-pub fn save_profile(store: State<Store>, profile: Profile) -> Result<Profile> {
-    store.save(profile)
+pub fn save_profile(
+    store: State<Store>,
+    profile: Profile,
+    secret: Option<String>,
+) -> Result<SavedProfile> {
+    store.save_with_secret(profile, secret)
 }
 #[tauri::command]
 pub fn delete_profile(store: State<Store>, id: i64, version: i64) -> Result<()> {

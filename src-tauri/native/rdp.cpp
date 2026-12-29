@@ -1,14 +1,47 @@
+#define NOMINMAX
 #include <windows.h>
 #include <ocidl.h>
 #include <wrl/client.h>
 #import "mstscax.dll" raw_interfaces_only named_guids no_smart_pointers rename_namespace("rdp")
+#include <algorithm>
 #include <memory>
 #include <oleauto.h>
 using Microsoft::WRL::ComPtr;
 
+// MS-RDPEDISP requires an even desktop width. Keep SmartSizing active
+// during drags and when the server lacks the display update channel.
+struct DisplaySize {
+    bool follow = false;
+    int width = 0, height = 0, retries = 0;
+    ULONGLONG due = 0;
+
+    void resize(int w, int h, ULONGLONG now) {
+        if (!follow || w <= 0 || h <= 0) return;
+        w = std::clamp(w,200,8192) & ~1;
+        h = std::clamp(h,200,8192);
+        if (width == w && height == h) return;
+        width = w;
+        height = h;
+        retries = 0;
+        due = now + 200;
+    }
+
+    void apply(rdp::IMsRdpClient10* client, ULONGLONG now) {
+        if (!due || now < due) return;
+        // Physical dimensions in mm at the neutral 96 DPI scale.
+        HRESULT result = client->UpdateSessionDisplaySettings(
+            width,height,MulDiv(width,254,960),MulDiv(height,254,960),0,100,100);
+        // The channel may still be opening just after Connected becomes true.
+        due = FAILED(result) && retries++ < 2 ? now + 1000 : 0;
+    }
+};
+
 // Only called from the owning Win32 UI thread. Never expose COM to the webview.
 struct Desktop {
     HWND hwnd = nullptr;
+    RECT cutout{};
+    SIZE clipSize{};
+    DisplaySize display;
     ComPtr<IUnknown> host;
     ComPtr<rdp::IMsRdpClient10> client;
     bool ole = false;
@@ -81,15 +114,51 @@ static HRESULT configure(Desktop* d,const wchar_t* server,int port,const wchar_t
     return S_OK;
 }
 extern "C" HRESULT sm_connect(Desktop* d,const wchar_t* server,int port,const wchar_t* domain,
-                             const wchar_t* user,const wchar_t* password,int w,int h) {
+                             const wchar_t* user,const wchar_t* password,int w,int h,bool followWindow) {
     CHECK(configure(d,server,port,domain,user,password,w,h));
+    d->display.follow = followWindow;
+    d->display.width = w;
+    d->display.height = h;
     return d->client->Connect();
 }
 extern "C" int sm_state(Desktop* d) {
     short status = 0;
-    return SUCCEEDED(d->client->get_Connected(&status)) ? status : -1;
+    if (FAILED(d->client->get_Connected(&status))) return -1;
+    if (status == 1 && (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE))
+        d->display.apply(d->client.Get(),GetTickCount64());
+    return status;
 }
-extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h) {
+
+static HRESULT clipSearch(Desktop* d,int w,int h,const int* clip) {
+    RECT bounds{0,0,w,h}, cutout{};
+    if (clip) {
+        RECT menu{clip[0],clip[1],clip[2],clip[3]};
+        IntersectRect(&cutout,&bounds,&menu);
+    }
+    if (EqualRect(&cutout,&d->cutout) &&
+        (IsRectEmpty(&cutout) || (d->clipSize.cx==w && d->clipSize.cy==h))) return S_OK;
+    HRGN region = nullptr;
+    if (!IsRectEmpty(&cutout)) {
+        region = CreateRectRgnIndirect(&bounds);
+        HRGN hole = CreateRectRgnIndirect(&cutout);
+        bool ok = region && hole && CombineRgn(region,region,hole,RGN_DIFF)!=ERROR;
+        if (hole) DeleteObject(hole);
+        if (!ok) {
+            if (region) DeleteObject(region);
+            return E_FAIL;
+        }
+    }
+    // On success the window manager takes ownership of the region.
+    if (!SetWindowRgn(d->hwnd,region,TRUE)) {
+        if (region) DeleteObject(region);
+        return E_FAIL;
+    }
+    d->cutout = cutout;
+    d->clipSize = {w,h};
+    return S_OK;
+}
+
+extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = nullptr) {
     HWND host = d->hwnd;
     if (!IsWindow(host)) return E_HANDLE;
     bool shown = (GetWindowLongW(host,GWL_STYLE) & WS_VISIBLE) != 0;
@@ -97,6 +166,8 @@ extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h) {
         if (shown) ShowWindow(host,SW_HIDE);
         return S_OK;
     }
+    CHECK(clipSearch(d,w,h,clip));
+    d->display.resize(w,h,GetTickCount64());
     // Polling also repairs z-order changes without repainting stable frames.
     RECT current{};
     if (shown && !GetWindow(host,GW_HWNDPREV) && GetWindowRect(host,&current)) {
@@ -112,13 +183,38 @@ extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h) {
 extern "C" void sm_release(Desktop* d) { delete d; }
 
 extern "C" HRESULT sm_probe(HWND parent){
+    DisplaySize plan;
+    plan.resize(800,600,0);
+    if (plan.due) return E_FAIL;
+    plan.follow = true;
+    plan.resize(861,550,100);
+    plan.resize(861,550,250);
+    if (plan.width!=860 || plan.height!=550 || plan.due!=300) return E_FAIL;
+    plan.resize(0,0,270);
+    if (plan.due!=300) return E_FAIL;
+    plan.resize(900,610,275);
+    if (plan.due!=475) return E_FAIL;
     Desktop* d = nullptr;
     HRESULT result = sm_create(parent,&d);
     if (d) {
         result = configure(d,L"localhost",3389,L"domain",L"user",L"test-only",1280,720);
         HWND web = FindWindowExW(parent,nullptr,L"WRY_WEBVIEW",nullptr);
         if (!web || !(GetWindowLongW(web,GWL_STYLE) & WS_CLIPSIBLINGS)) result=E_FAIL;
+        RECT frame{}, view{};
+        if (!GetWindowRect(parent,&frame) || !GetWindowRect(web,&view) || frame.top!=view.top)
+            result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,640,480))) result=E_FAIL;
+        int menu[] = {30,-20,520,200};
+        if (FAILED(sm_rect(d,20,40,640,480,menu))) result=E_FAIL;
+        HRGN hit = CreateRectRgn(0,0,0,0);
+        if (GetWindowRgn(d->hwnd,hit)!=COMPLEXREGION || PtInRegion(hit,42,12) ||
+            !PtInRegion(hit,42,220) || !(GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE))
+            result=E_FAIL;
+        if (FAILED(sm_rect(d,20,40,720,510,menu)) ||
+            GetWindowRgn(d->hwnd,hit)==ERROR || !PtInRegion(hit,710,500)) result=E_FAIL;
+        if (FAILED(sm_rect(d,20,40,720,510)) || GetWindowRgn(d->hwnd,hit)!=ERROR)
+            result=E_FAIL;
+        DeleteObject(hit);
         if (FAILED(sm_rect(d,0,0,0,0)) ||
             (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510))) result=E_FAIL;

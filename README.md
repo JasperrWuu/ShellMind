@@ -16,7 +16,9 @@ ShellMind 是面向网络运维的 Windows 桌面终端。用户可以在多个�
 
 勾选「保存为会话」后选择目录。双击保存项或按 Enter 打开，Ctrl+P 按名称或地址搜索。右键菜单可编辑、重命名、移动、复制地址或删除，删除不会断开正在运行的连接。点击左下角目录名返回根目录。
 
-配置和 SSH 信任记录存放在当前用户的应用本地数据目录下（默认 `%LOCALAPPDATA%\com.shellmind.desktop\shellmind.db`）。本地数据库含地址、用户名及可选私钥路径，不保存密码、口令或私钥正文。连接表单中的密码和私钥口令明文可见，请留意屏幕共享。当前版本未提供主机密钥轮换界面。
+配置和 SSH 信任记录存放在当前用户的应用本地数据目录下（默认 `%LOCALAPPDATA%\com.shellmind.desktop\shellmind.db`）。首次启动会将旧库升级到第 2 版，旧程序无法再打开升级后的数据库。需要回退时请在升级前退出程序并备份数据库。
+
+保存会话时，SSH、Telnet、RDP 的密码和 SSH 私钥口令随配置一起保存，由当前 Windows 用户的 DPAPI 加密。私钥只保存路径。旧会话首次重新输入密码后即可复用。编辑时留空保留原凭据，也可输入新值或勾选清除。更改登录目标或认证方式后，原凭据不再沿用。临时连接不保存密码。输入中的密码明文可见，请留意屏幕共享。当前版本未提供主机密钥轮换界面。
 
 ## 本地运行
 
@@ -27,7 +29,9 @@ npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run desktop
 ```
 
-开发模式使用本地 Vite。构建独立应用时先退出测试窗口，再执行以下命令。产物位于 `target/release/ShellMind.exe`，使用系统 WebView2，无需启动 Vite。
+**一键构建 Windows 发布版**。先退出正在运行的 ShellMind，再双击仓库根目录的 [Build.cmd](Build.cmd)。它会检查工具和前端依赖，必要时运行 `npm ci`，随后构建前端并编译桌面应用。窗口会保留构建结果，失败时请查看上方报错。命令行可用 `.\Build.cmd --no-pause` 跳过最后的按键等待。
+
+构建成功后直接运行 `target/release/ShellMind.exe`，使用系统 WebView2，无需启动 Vite。已安装依赖时也可手动执行以下命令。
 
 ```powershell
 npm.cmd --prefix frontend run build

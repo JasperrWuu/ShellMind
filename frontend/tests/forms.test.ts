@@ -6,6 +6,7 @@ import { defaults, type Kind } from "../src/connections";
 import Connect from "../src/Connect.vue";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 beforeAll(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
@@ -17,6 +18,7 @@ function form(kind: Kind) {
       initial: defaults(kind, 1),
       catalog: { folders: [[1, 0, "Sessions"]], profiles: [] },
       submit,
+      createFolder: vi.fn(),
       edit: false,
     },
   });
@@ -51,6 +53,87 @@ it("supports cmd", async () => {
   await w.get("form").trigger("submit");
   expect(submit.mock.calls[0][0].config.shell).toBe("cmd");
 });
+it.each(["SSH", "RDP", "Telnet"] as const)(
+  "edits %s with a keep, replace or clear choice without returning a password",
+  async (kind) => {
+    const submit = vi.fn().mockResolvedValue(undefined);
+    const initial = {
+      ...defaults(kind, 1),
+      id: 12,
+      name: "Device",
+      hasSecret: true,
+    };
+    const w = mount(Connect, {
+      props: {
+        initial,
+        catalog: { folders: [[1, 0, "Sessions"]], profiles: [initial] },
+        edit: true,
+        submit,
+        createFolder: vi.fn(),
+      },
+    });
+    const secret = w.get("input[data-secret]");
+    expect(secret.element.value).toBe("");
+    expect(secret.attributes("placeholder")).toContain("已保存");
+    await w.get("form").trigger("submit");
+    expect(submit).toHaveBeenLastCalledWith(initial, null, true);
+    await secret.setValue("replacement");
+    await w.get("form").trigger("submit");
+    await flushPromises();
+    expect(submit).toHaveBeenLastCalledWith(initial, "replacement", true);
+    await w.findAll("input[type=checkbox]").at(-1)!.setValue(true);
+    await w.get("form").trigger("submit");
+    expect(submit).toHaveBeenLastCalledWith(initial, "", true);
+    await w.get("input[autofocus]").setValue("new.test");
+    expect(w.text()).toContain("将清除旧凭据");
+    w.unmount();
+  },
+);
+it("creates a folder under the chosen location and keeps the form open until save", async () => {
+  const submit = vi.fn().mockResolvedValue(undefined);
+  const createFolder = vi
+    .fn()
+    .mockRejectedValueOnce("同级重名")
+    .mockResolvedValueOnce(3);
+  const w = mount(Connect, {
+    attachTo: document.body,
+    props: {
+      initial: { ...defaults("Terminal", 1), id: 2, name: "PC" },
+      catalog: {
+        folders: [
+          [1, 0, "Sessions"],
+          [2, 1, "Lab"],
+        ],
+        profiles: [],
+      },
+      edit: true,
+      submit,
+      createFolder,
+    },
+  });
+  await w.get(".location").trigger("click");
+  const root = w.get("[aria-selected=true]");
+  expect(root.text()).toBe("Sessions");
+  await root.trigger("keydown", { key: "ArrowDown" });
+  expect(document.activeElement?.textContent).toContain("Lab");
+  await w.findAll("[role=option]")[1].trigger("click");
+  await w.get(".location").trigger("click");
+  expect(w.get("[aria-selected=true]").text()).toBe("Lab");
+  await w.get(".locations .add").trigger("click");
+  await w.get(".create input").setValue("Office");
+  await w.get(".create input").trigger("keydown", { key: "Enter" });
+  await flushPromises();
+  expect(w.get("[role=alert]").text()).toContain("同级重名");
+  await w.get(".create input").setValue("West");
+  await w.get(".create button").trigger("click");
+  await flushPromises();
+  expect(createFolder).toHaveBeenLastCalledWith(2, "West");
+  expect(submit).not.toHaveBeenCalled();
+  expect(w.find(".locations").exists()).toBe(false);
+  await w.get("form").trigger("submit");
+  expect(submit.mock.calls[0][0].folder).toBe(3);
+  w.unmount();
+});
 it("warns for plaintext Telnet", () => {
   const { w } = form("Telnet");
   expect(w.text()).toContain("明文");
@@ -71,6 +154,7 @@ it("can refresh empty serial list", async () => {
   await flushPromises();
   await w.get("form").trigger("submit");
   expect(submit.mock.calls[0][0].config.device).toBe("COM9");
+  expect(submit.mock.calls[0][0].config.baud).toBe(9600);
 });
 it.each(["SSH", "Telnet", "RDP"] as const)(
   "shows %s password only during entry",

@@ -8,9 +8,16 @@ portable-pty="0.9"
 serde={version="1",features=["derive"]}
 serde_json="1"
 tokio={version="1",features=["rt","net","time","macros","io-util","sync"]}
-russh={version="0.67",default-features=false,features=["ring","rsa"]}
+russh={version="0.67",default-features=false,features=[
+    "ring", "rsa", "key-ecdsa", "key-encryption", "kex-ecdh", "kex-dh",
+    "cipher-aes-ctr", "cipher-aes-gcm",
+]}
 tokio-serial="5"
 rusqlite={version="0.37",features=["bundled"]}
+zeroize="1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys={version="0.61",features=["Win32_Foundation","Win32_Security_Cryptography"]}
 
 [dev-dependencies]
 rand="0.10"

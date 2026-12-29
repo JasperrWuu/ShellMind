@@ -3,7 +3,7 @@ mod connections;
 mod rdp;
 use connections::*;
 use serde::{Deserialize, Serialize};
-use shellmind_core::config::{Config, Store};
+use shellmind_core::config::{Config, SavedLogin, Store};
 use shellmind_core::{Event, Result, Sessions, Target};
 use tauri::{Manager, State, ipc::Channel};
 #[derive(Deserialize)]
@@ -36,15 +36,18 @@ enum Frame {
     },
 }
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn open(
     state: State<Sessions>,
     target: Address,
     size: (u16, u16),
     config: Config,
-    secret: String,
+    secret: Option<String>,
+    saved: Option<SavedLogin>,
     store: State<Store>,
     channel: Channel<Frame>,
 ) -> Result<()> {
+    let secret = store.login_secret(&config, secret, saved)?;
     state.connect(
         target.into(),
         size,

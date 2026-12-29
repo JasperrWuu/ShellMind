@@ -93,12 +93,26 @@ fn ssh_trust_auth_echo_rotation() {
                 let socket = tokio::net::TcpListener::from_std(listener).unwrap();
                 let mut host_key =
                     PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
-                for i in 0..3 {
-                    if i == 2 {
-                        host_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()
+                for attempt in 1..=4 {
+                    if attempt == 4 {
+                        host_key = PrivateKey::random(
+                            &mut rand::rng(),
+                            Algorithm::Ecdsa {
+                                curve: EcdsaCurve::NistP256,
+                            },
+                        )
+                        .unwrap()
                     }
                     let mut config = server::Config::default();
                     config.keys = vec![host_key.clone()];
+                    // Model endpoints with a single supported KEX and cipher.
+                    if attempt == 2 {
+                        config.preferred.kex = vec![russh::kex::DH_G14_SHA256].into();
+                        config.preferred.cipher = vec![russh::cipher::AES_128_CTR].into();
+                    } else if attempt >= 3 {
+                        config.preferred.kex = vec![russh::kex::ECDH_SHA2_NISTP256].into();
+                        config.preferred.cipher = vec![russh::cipher::AES_128_GCM].into();
+                    }
                     let (stream, _) = socket.accept().await.unwrap();
                     if let Ok(running) = server::run_stream(Arc::new(config), stream, Echo).await {
                         let _ = running.await;
@@ -110,7 +124,15 @@ fn ssh_trust_auth_echo_rotation() {
     let path = tmp.path().join("id");
     let k = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     std::fs::write(&path, k.to_openssh(Default::default()).unwrap().as_bytes()).unwrap();
-    for attempt in 1..=3 {
+    for attempt in 1..=4 {
+        if attempt == 3 {
+            let encrypted = k.encrypt(&mut rand::rng(), "test-only").unwrap();
+            std::fs::write(
+                &path,
+                encrypted.to_openssh(Default::default()).unwrap().as_bytes(),
+            )
+            .unwrap();
+        }
         let t = Target {
             session: 1,
             attempt,
@@ -122,7 +144,7 @@ fn ssh_trust_auth_echo_rotation() {
                 host: "127.0.0.1".into(),
                 port,
                 user: "test".into(),
-                key: (attempt == 2).then(|| path.display().to_string()),
+                key: matches!(attempt, 2 | 3).then(|| path.display().to_string()),
             },
             store.clone(),
         );
@@ -130,7 +152,7 @@ fn ssh_trust_auth_echo_rotation() {
             assert!(matches!(next(&rx),Event::Trust(_,fp) if fp.starts_with("SHA256:")));
             sessions.answer(t, true).unwrap();
         }
-        if attempt == 3 {
+        if attempt == 4 {
             assert!(matches!(next(&rx),Event::End(Some(e)) if e.contains("密钥已变更")));
             break;
         }
@@ -143,6 +165,45 @@ fn ssh_trust_auth_echo_rotation() {
         assert!(matches!(next(&rx),Event::Bytes(_,b) if b==b"hello"));
         sessions.stop(t, false).unwrap();
     }
+}
+#[test]
+fn ssh_preserves_early_handshake_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut id = [0; 4];
+        stream.read_exact(&mut id).unwrap();
+        assert_eq!(&id, b"SSH-");
+    });
+    let sessions = Sessions::default();
+    let t = Target {
+        session: 2,
+        attempt: 1,
+    };
+    let rx = events(
+        &sessions,
+        t,
+        Config::SSH {
+            host: "127.0.0.1".into(),
+            port,
+            user: "test".into(),
+            key: None,
+        },
+        Store(Default::default()),
+    );
+    let Event::End(Some(error)) = next(&rx) else {
+        panic!("unexpected successful SSH handshake");
+    };
+    assert!(
+        error.contains("对端") || error.starts_with("SSH 连接失败，"),
+        "{error}"
+    );
+    sessions.stop(t, true).unwrap();
+    server.join().unwrap();
 }
 #[test]
 fn telnet_loopback() {

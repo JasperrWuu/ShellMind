@@ -459,7 +459,16 @@ select:focus,
   background: var(--white);
   padding: 0 8px;
 }
-.profile span,
+.library .folder {
+  gap: 6px;
+}
+.folder i,
+.folder svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.library button span,
 .profile small,
 aside footer button:first-child {
   white-space: nowrap;
@@ -474,7 +483,7 @@ aside footer button:first-child {
     13px Consolas,
     monospace;
 }
-.profile.selected {
+.library .profile:active:enabled {
   color: var(--accent);
   background: var(--selected);
 }

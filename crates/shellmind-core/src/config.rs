@@ -2,6 +2,7 @@ use crate::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{net::IpAddr, path::PathBuf};
+mod credentials;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "kind", deny_unknown_fields)]
@@ -125,8 +126,20 @@ pub struct Profile {
     pub config: Config,
 }
 #[derive(Serialize)]
+pub struct SavedProfile {
+    #[serde(flatten)]
+    pub profile: Profile,
+    #[serde(rename = "hasSecret")]
+    pub has_secret: bool,
+}
+#[derive(Deserialize)]
+pub struct SavedLogin {
+    pub id: i64,
+    pub version: i64,
+}
+#[derive(Serialize)]
 pub struct Catalog {
-    profiles: Vec<Profile>,
+    profiles: Vec<SavedProfile>,
     folders: Vec<(i64, i64, String)>,
 }
 fn db<T>(v: rusqlite::Result<T>) -> Result<T> {
@@ -140,31 +153,37 @@ impl Store {
  INSERT OR IGNORE INTO folders VALUES(1,NULL,'Sessions','sessions');
  CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY AUTOINCREMENT,version INTEGER,folder INTEGER REFERENCES folders(id),name TEXT,options TEXT);
  CREATE TABLE IF NOT EXISTS known_hosts(host TEXT,port INTEGER,key BLOB NOT NULL,PRIMARY KEY(host,port));
- PRAGMA user_version=1;COMMIT;"))
+ CREATE TABLE IF NOT EXISTS profile_secrets(profile INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,protected BLOB NOT NULL);
+ PRAGMA user_version=2;COMMIT;"))
     }
     fn conn(&self) -> Result<Connection> {
         let c = db(Connection::open(&self.0))?;
         db(c.execute_batch("PRAGMA foreign_keys=ON;"))?;
         let version: i64 = db(c.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
-        if version > 1 {
+        if version > 2 {
             return Err("数据库来自更高版本".into());
         }
         Ok(c)
     }
     pub fn catalog(&self) -> Result<Catalog> {
         let c = self.conn()?;
-        let mut stmt =
-            db(c.prepare("SELECT id,version,folder,name,options FROM profiles ORDER BY id"))?;
+        let mut stmt = db(c.prepare(
+            "SELECT id,version,folder,name,options,profile IS NOT NULL
+             FROM profiles LEFT JOIN profile_secrets ON profile=id ORDER BY id",
+        ))?;
         let mut rows = db(stmt.query([]))?;
         let mut profiles = vec![];
         while let Some(r) = db(rows.next())? {
-            profiles.push(Profile {
-                id: db(r.get(0))?,
-                version: db(r.get(1))?,
-                folder: db(r.get(2))?,
-                name: db(r.get(3))?,
-                config: serde_json::from_str(&db(r.get::<_, String>(4))?)
-                    .map_err(|_| "配置无效")?,
+            profiles.push(SavedProfile {
+                has_secret: db(r.get(5))?,
+                profile: Profile {
+                    id: db(r.get(0))?,
+                    version: db(r.get(1))?,
+                    folder: db(r.get(2))?,
+                    name: db(r.get(3))?,
+                    config: serde_json::from_str(&db(r.get::<_, String>(4))?)
+                        .map_err(|_| "配置无效")?,
+                },
             })
         }
         let mut stmt = db(c.prepare("SELECT id,coalesce(parent,0),name FROM folders ORDER BY id"))?;
@@ -185,14 +204,20 @@ impl Store {
         .map_err(|_| "无法创建目录，请检查同级重名或存储权限")?;
         Ok(c.last_insert_rowid())
     }
-    pub fn save(&self, mut p: Profile) -> Result<Profile> {
+    pub fn save(&self, p: Profile) -> Result<Profile> {
+        Ok(self.save_with_secret(p, None)?.profile)
+    }
+    pub fn save_with_secret(&self, mut p: Profile, secret: Option<String>) -> Result<SavedProfile> {
+        let secret = secret.map(zeroize::Zeroizing::new);
         p.config.validate()?;
         p.name = p.name.trim().to_string();
         if p.name.is_empty() {
             return Err("请填写会话名称".into());
         }
-        let c = self.conn()?;
+        let mut conn = self.conn()?;
+        let c = db(conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
         let opts = serde_json::to_string(&p.config).map_err(|_| "配置无效")?;
+        let mut previous = None;
         if p.id == 0 {
             db(c.execute(
                 "INSERT INTO profiles(folder,name,options,version) VALUES(?,?,?,1)",
@@ -201,10 +226,69 @@ impl Store {
             p.id = c.last_insert_rowid();
             p.version = 1;
         } else {
-            if db(c.execute("UPDATE profiles SET folder=?,name=?,options=?,version=version+1 WHERE id=? AND version=?",params![p.folder,p.name,opts,p.id,p.version]))?!=1{return Err("记录已变更，请重新打开".into())}
+            let old: Option<String> = db(c
+                .query_row(
+                    "SELECT options FROM profiles JOIN profile_secrets ON id=profile WHERE id=?",
+                    [p.id],
+                    |r| r.get(0),
+                )
+                .optional())?;
+            if let Some(old) = old {
+                let config = serde_json::from_str(&old).map_err(|_| "配置无效")?;
+                previous = Some(credentials::binding(p.id, &config)?);
+            }
+            if db(c.execute(
+                "UPDATE profiles SET folder=?,name=?,options=?,version=version+1 WHERE id=? AND version=?",
+                params![p.folder,p.name,opts,p.id,p.version],
+            ))? != 1 {
+                return Err("记录已变更，请重新打开".into());
+            }
             p.version += 1
         }
-        Ok(p)
+        let context = credentials::binding(p.id, &p.config)?;
+        let has_secret = match secret.as_deref().map(String::as_str) {
+            None if previous.as_ref() == Some(&context) => true,
+            None | Some("") => {
+                if previous.is_some() {
+                    db(c.execute("DELETE FROM profile_secrets WHERE profile=?", [p.id]))?;
+                }
+                false
+            }
+            Some(value) => {
+                let protected = credentials::protect(value, &context)?;
+                db(c.execute(
+                    "INSERT OR REPLACE INTO profile_secrets(profile,protected) VALUES(?,?)",
+                    params![p.id, protected],
+                ))?;
+                true
+            }
+        };
+        db(c.commit())?;
+        Ok(SavedProfile {
+            profile: p,
+            has_secret,
+        })
+    }
+    // The command layer resolves credentials just before connecting. Plaintext
+    // never needs to be returned to a WebView.
+    pub fn login_secret(
+        &self,
+        config: &Config,
+        secret: Option<String>,
+        saved: Option<SavedLogin>,
+    ) -> Result<String> {
+        if let Some(value) = secret {
+            return Ok(value);
+        }
+        let Some(saved) = saved else {
+            return Ok(String::new());
+        };
+        let data: Option<Vec<u8>> = db(self.conn()?.query_row(
+            "SELECT protected FROM profiles JOIN profile_secrets ON id=profile WHERE id=? AND version=?",
+            params![saved.id,saved.version], |row| row.get(0),
+        ).optional())?;
+        let data = data.ok_or("保存的密码已变更，请重新打开会话")?;
+        credentials::unprotect(&data, &credentials::binding(saved.id, config)?)
     }
     pub fn delete(&self, id: i64, version: i64) -> Result<()> {
         if db(self.conn()?.execute(

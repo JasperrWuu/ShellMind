@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
 import { ref, computed, onMounted } from "vue";
-import { pathOf, protocols, type Profile, type Catalog } from "./connections";
+import {
+  sameLogin,
+  protocols,
+  type Profile,
+  type Catalog,
+} from "./connections";
 import Icon from "./Icon.vue";
+import FolderPicker from "./FolderPicker.vue";
 const props = defineProps<{
   initial: Profile;
   catalog: Catalog;
   edit: boolean;
-  submit: (p: Profile, secret: string, save: boolean) => Promise<void>;
+  submit: (p: Profile, secret: string | null, save: boolean) => Promise<void>;
+  createFolder: (parent: number, name: string) => Promise<number>;
 }>();
 const emit = defineEmits<{ cancel: [] }>();
 const modal = ref<HTMLDialogElement>();
@@ -16,6 +23,12 @@ const p = ref<Profile>(
 );
 const c = computed(() => p.value.config);
 const save = ref(!!p.value.id);
+const clearSaved = ref(false);
+const stored = computed(
+  () => !!props.initial.hasSecret && sameLogin(props.initial.config, c.value),
+);
+const keep = computed(() => stored.value && !clearSaved.value);
+const placeholder = computed(() => (keep.value ? "已保存，输入可替换" : ""));
 const secret = ref(""),
   error = ref(""),
   busy = ref(false),
@@ -56,9 +69,9 @@ async function submit() {
     if (save.value && !p.value.name.trim()) throw "请输入会话名称";
     const profile = JSON.parse(JSON.stringify(p.value)) as Profile;
     if (!save.value) profile.name = "";
-    const task = props.submit(profile, secret.value, save.value);
+    const value = secret.value || (clearSaved.value ? "" : null);
+    await props.submit(profile, value, save.value);
     secret.value = "";
-    await task;
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -161,9 +174,10 @@ async function submit() {
                 autocomplete="off"
                 spellcheck="false"
             /></label>
-            <label v-if="!edit"
+            <label
               >密码（可选）<input
                 v-model="secret"
+                :placeholder="placeholder"
                 data-secret
                 type="text"
                 autocomplete="off"
@@ -206,15 +220,16 @@ async function submit() {
               <Icon name="FolderOpen" />{{ c.key || "选择本地文件" }}
             </button></label
           >
-          <label v-if="!edit"
+          <label
             >{{ c.key === null ? "密码" : "私钥口令（可选）"
             }}<input
               v-model="secret"
+              :placeholder="placeholder"
               type="text"
               data-secret
               spellcheck="false"
               autocomplete="off"
-              :required="c.key === null"
+              :required="!edit && c.key === null && !keep"
           /></label>
         </template>
         <template v-else>
@@ -242,15 +257,24 @@ async function submit() {
           <label class="check"
             ><input type="checkbox" v-model="c.fullscreen" />全屏</label
           >
-          <label v-if="!edit"
+          <label
             >密码<input
               v-model="secret"
+              :placeholder="placeholder"
               type="text"
               data-secret
               autocomplete="off"
               spellcheck="false"
           /></label>
         </template>
+        <label v-if="stored && !secret" class="check">
+          <input type="checkbox" v-model="clearSaved" />清除已保存的{{
+            c.kind === "SSH" && c.key !== null ? "口令" : "密码"
+          }}
+        </label>
+        <p v-else-if="initial.hasSecret && !stored && !secret" class="changed">
+          登录信息已变更，保存时将清除旧凭据。
+        </p>
       </template>
       <label class="check save" v-if="!p.id"
         ><input type="checkbox" v-model="save" />保存为会话</label
@@ -258,19 +282,28 @@ async function submit() {
       <div class="fields" v-if="save">
         <label
           >会话名称<input v-model="p.name" required maxlength="100" /></label
-        ><label
-          >保存位置<Icon name="Folder" /><select v-model="p.folder">
-            <option v-for="f in catalog.folders" :value="f[0]">
-              {{ pathOf(catalog, f[0]) }}
-            </option>
-          </select></label
-        >
+        ><FolderPicker
+          v-model="p.folder"
+          :catalog="catalog"
+          :create-folder="createFolder"
+        />
       </div>
       <p role="alert" v-if="error">{{ error }}</p>
       <div class="actions">
-        <small v-if="['SSH', 'Telnet', 'RDP'].includes(c.kind)"
-          >不保存密码或私钥口令</small
-        ><button class="cancel" type="button" :disabled="busy" @click="cancel">
+        <small v-if="['SSH', 'Telnet', 'RDP'].includes(c.kind)">{{
+          save
+            ? secret
+              ? "凭据将由 Windows 加密保存"
+              : keep
+                ? "将使用已保存的凭据"
+                : "未填写新凭据"
+            : "仅本次连接使用"
+        }}</small><button
+          class="cancel"
+          type="button"
+          :disabled="busy"
+          @click="cancel"
+        >
           取消</button
         ><button
           class="primary"
@@ -326,9 +359,11 @@ async function submit() {
   overflow: hidden;
   white-space: nowrap;
 }
-small {
+small,
+.changed {
   margin-right: auto;
   color: var(--muted);
+  font-size: 13px;
 }
 .warn {
   color: var(--warn);

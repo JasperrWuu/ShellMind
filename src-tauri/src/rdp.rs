@@ -1,5 +1,8 @@
 //! Each control lives on the main STA, keyed by a single connection attempt.
-use shellmind_core::{Result, config::Config};
+use shellmind_core::{
+    Result,
+    config::{Config, SavedLogin, Store},
+};
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, ptr::null_mut};
 use tauri::WebviewWindow;
 
@@ -14,17 +17,19 @@ unsafe extern "C" {
         password: *const u16,
         w: i32,
         h: i32,
+        follow_window: bool,
     ) -> i32;
     fn sm_state(d: *mut c_void) -> i32;
-    fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32) -> i32;
+    fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32, clip: *const i32) -> i32;
     fn sm_release(d: *mut c_void);
     #[cfg(test)]
     fn sm_probe(parent: *mut c_void) -> i32;
 }
 struct Desktop(*mut c_void);
 impl Desktop {
-    fn place(&self, [x, y, w, h]: [i32; 4]) -> Result<()> {
-        let code = unsafe { sm_rect(self.0, x, y, w, h) };
+    fn place(&self, [x, y, w, h]: [i32; 4], clip: Option<[i32; 4]>) -> Result<()> {
+        let region = clip.as_ref().map_or(std::ptr::null(), |r| r.as_ptr());
+        let code = unsafe { sm_rect(self.0, x, y, w, h, region) };
         if code < 0 {
             return Err(format!("无法显示远程桌面窗口 (0x{code:08X})"));
         }
@@ -67,15 +72,20 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn rdp_open(
     window: WebviewWindow,
     target: Target,
     config: Config,
-    secret: String,
+    secret: Option<String>,
+    saved: Option<SavedLogin>,
+    store: tauri::State<'_, Store>,
     size: (i32, i32),
     rect: [i32; 4],
+    clip: Option<[i32; 4]>,
 ) -> Result<()> {
     config.validate()?;
+    let secret = store.login_secret(&config, secret, saved)?;
     let Config::RDP {
         host,
         user,
@@ -105,7 +115,7 @@ pub async fn rdp_open(
         // sm_create returns a unique owner on success. No pointers cross the IPC boundary.
         unsafe { check(sm_create(parent.0, &mut raw))? };
         let d = Desktop(raw);
-        d.place(rect)?;
+        d.place(rect, clip)?;
         let mut password = wide(&secret);
         let code = unsafe {
             sm_connect(
@@ -117,6 +127,7 @@ pub async fn rdp_open(
                 password.as_ptr(),
                 width.clamp(640, 8192),
                 height.clamp(480, 8192),
+                resolution == "auto",
             )
         };
         password.fill(0);
@@ -127,12 +138,17 @@ pub async fn rdp_open(
     .await
 }
 #[tauri::command]
-pub async fn rdp_view(window: WebviewWindow, target: Target, rect: [i32; 4]) -> Result<i32> {
+pub async fn rdp_view(
+    window: WebviewWindow,
+    target: Target,
+    rect: [i32; 4],
+    clip: Option<[i32; 4]>,
+) -> Result<i32> {
     ui(window, move |_| {
         DESKTOPS.with(|map| {
             let map = map.borrow();
             let d = map.get(&target).ok_or("远程桌面已关闭")?;
-            d.place(rect)?;
+            d.place(rect, clip)?;
             Ok(unsafe { sm_state(d.0) })
         })
     })
@@ -153,13 +169,14 @@ fn create_and_release_control() {
         .any_thread()
         .build(tauri::generate_context!())
         .unwrap();
-    let window = tauri::WebviewWindowBuilder::new(
-        &app,
-        "rdp-test",
-        tauri::WebviewUrl::External("about:blank".parse().unwrap()),
-    )
-    .visible(false)
-    .build()
-    .unwrap();
+    let mut config = app.config().app.windows[0].clone();
+    config.label = "rdp-test".into();
+    config.url = tauri::WebviewUrl::External("about:blank".parse().unwrap());
+    config.visible = false;
+    let window = tauri::WebviewWindowBuilder::from_config(&app, &config)
+        .unwrap()
+        .build()
+        .unwrap();
+    assert_eq!(window.outer_size().unwrap(), window.inner_size().unwrap());
     check(unsafe { sm_probe(window.hwnd().unwrap().0) }).unwrap()
 }

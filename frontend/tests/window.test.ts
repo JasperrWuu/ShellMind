@@ -6,6 +6,7 @@ import { slider } from "../src/scrollbar";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { desktop } from "../src/rdp";
+import { defaults } from "../src/connections";
 
 vi.mock("@tauri-apps/api/window", () => {
   const win = {
@@ -18,16 +19,18 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockResolvedValue({ folders: [], profiles: [] }),
 }));
 const stop = vi.fn().mockResolvedValue(undefined);
+const cover = vi.fn(),
+  connect = vi.fn();
 vi.mock("../src/terminal", () => ({
   session: (profile: unknown) => ({
     profile,
     id: 1,
     label: "shell",
     host: document.createElement("div"),
-    rdp: { cover: vi.fn() },
+    rdp: { cover },
     state: { status: "已连接" },
     focus: vi.fn(),
-    connect: vi.fn(),
+    connect,
     stop,
   }),
 }));
@@ -60,8 +63,93 @@ it("shows new folders in their parent until explicitly opened", async () => {
     const child = w.get(".library button:last-of-type");
     expect(child.text()).toBe(name);
     await child.trigger("click");
-    expect(w.get(".library button").text()).toBe("上一级");
+    expect(child.attributes("aria-expanded")).toBe("true");
+    expect(w.get(".library button").text()).toBe("Servers");
   }
+  w.unmount();
+});
+it("expands branches independently without hiding siblings or latching a profile highlight", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({
+    folders: [
+      [1, 0, "Sessions"],
+      [2, 1, "West"],
+      [3, 1, "East"],
+    ],
+    profiles: [1, 2, 3].map((id) => ({
+      ...defaults("Terminal", id),
+      name: "PC" + id,
+      id,
+    })),
+  });
+  const w = mount(App);
+  await flushPromises();
+  const names = () => w.findAll(".profile span").map((b) => b.text());
+  expect(names()).toEqual(["PC1"]);
+  const [west, east] = w.findAll(".folder");
+  await west.trigger("click");
+  await east.trigger("click");
+  expect(names()).toEqual(["PC2", "PC3", "PC1"]);
+  await w.get(".profile").trigger("click");
+  expect(w.find(".selected").exists()).toBe(false);
+  await west.trigger("click");
+  expect(names()).toEqual(["PC3", "PC1"]);
+  w.unmount();
+});
+it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P", async () => {
+  const profile = {
+    ...defaults("RDP", 1),
+    name: "PC",
+    id: 5,
+    version: 2,
+    hasSecret: true,
+  };
+  vi.mocked(invoke).mockResolvedValueOnce({
+    folders: [[1, 0, "Sessions"]],
+    profiles: [profile],
+  });
+  const w = mount(App, { attachTo: document.body });
+  await flushPromises();
+  await w.get(".profile").trigger("dblclick");
+  await flushPromises();
+  expect(w.find(".connect").exists()).toBe(false);
+  expect(connect).toHaveBeenLastCalledWith(null);
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "p", ctrlKey: true }),
+  );
+  await flushPromises();
+  expect(cover).toHaveBeenLastCalledWith(false, w.get(".results").element);
+  await w.get(".search input").trigger("focusout");
+  expect(cover).toHaveBeenLastCalledWith(false, null);
+  w.unmount();
+});
+it("saves credentials separately from the profile and connects using the stored version", async () => {
+  const w = mount(App);
+  await flushPromises();
+  await w.findAll("section button")[1].trigger("click");
+  await w.get(".connect input[autofocus]").setValue("local.test");
+  await w.get("[data-secret]").setValue("demo-only");
+  await w.get(".save input").setValue(true);
+  await w.get("input[maxlength]").setValue("Firewall");
+  vi.mocked(invoke).mockResolvedValueOnce({
+    ...defaults("SSH", 1),
+    id: 7,
+    version: 1,
+    name: "Firewall",
+    hasSecret: true,
+  });
+  await w.get(".connect form").trigger("submit");
+  await flushPromises();
+  const [cmd, args] = vi.mocked(invoke).mock.calls.at(-1)!;
+  expect(cmd).toBe("save_profile");
+  expect(args).toMatchObject({
+    secret: "demo-only",
+    profile: { name: "Firewall" },
+  });
+  expect(JSON.stringify((args as { profile: unknown }).profile)).not.toContain(
+    "demo-only",
+  );
+  expect(connect).toHaveBeenLastCalledWith(null);
+  expect(w.get(".profile span").text()).toBe("Firewall");
   w.unmount();
 });
 it("retains the sidebar and disables interaction while collapsed", async () => {

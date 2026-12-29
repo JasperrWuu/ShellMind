@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { ref, shallowRef, nextTick, onMounted, computed, watch } from "vue";
+import {
+  ref,
+  shallowRef,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  computed,
+  watch,
+} from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { session, type Session } from "./terminal";
 import Icon from "./Icon.vue";
@@ -15,6 +23,8 @@ import {
   address,
   defaults,
   pathOf,
+  treeRows,
+  sameLogin,
   type Kind,
   type Catalog,
   type Profile,
@@ -22,15 +32,17 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 const catalog = ref<Catalog>({ profiles: [], folders: [] });
 const folder = ref(1),
+  expanded = ref(new Set<number>()),
+  rows = computed(() => treeRows(catalog.value, expanded.value)),
   creating = ref(false),
+  creatingIn = ref(1),
   folderName = ref(""),
   folderError = ref("");
 const saved = ref<Profile>(),
   editing = ref(false),
   form = ref<Profile>();
 const reconnect = shallowRef<Session>();
-const selected = ref(0),
-  toast = ref("");
+const toast = ref("");
 let timer = 0;
 function notify(text: string) {
   toast.value = text;
@@ -41,20 +53,37 @@ async function refresh() {
   catalog.value = await invoke<Catalog>("catalog");
 }
 function focusFolder() {
+  creatingIn.value = folder.value;
   nextTick(() =>
     document.querySelector<HTMLInputElement>(".foldername")?.focus(),
   );
 }
+function toggleFolder(id: number, parent: number) {
+  if (expanded.value.delete(id)) {
+    folder.value = parent;
+  } else {
+    expanded.value.add(id);
+    folder.value = id;
+  }
+}
+function reveal(id: number) {
+  for (let i = 0; id > 1 && i < catalog.value.folders.length; i++) {
+    expanded.value.add(id);
+    id = catalog.value.folders.find((f) => f[0] === id)?.[1] ?? 1;
+  }
+}
+async function createFolder(parent: number, name: string) {
+  const id = await invoke<number>("create_folder", { parent, name });
+  await refresh();
+  reveal(parent);
+  return id;
+}
 async function newFolder() {
   try {
-    await invoke("create_folder", {
-      parent: folder.value,
-      name: folderName.value,
-    });
+    await createFolder(creatingIn.value, folderName.value);
     creating.value = false;
     folderName.value = "";
     folderError.value = "";
-    await refresh();
   } catch (e) {
     folderError.value = String(e);
   }
@@ -65,6 +94,10 @@ function connect(kind: Kind, p?: Profile, t?: Session, edit = false) {
   reconnect.value = t;
   form.value = p || defaults(kind, folder.value);
 }
+function editConnection(t: Session) {
+  const latest = catalog.value.profiles.find((p) => p.id === t.profile.id);
+  connect(t.profile.config.kind, latest ?? t.profile, t);
+}
 function launch(p: Profile) {
   menu.value = "";
   editing.value = false;
@@ -74,29 +107,38 @@ function launch(p: Profile) {
     select(existing);
     return;
   }
-  if (["SSH", "Telnet", "RDP"].includes(p.config.kind))
+  if (!p.hasSecret && ["SSH", "Telnet", "RDP"].includes(p.config.kind))
     connect(p.config.kind, p);
-  else submit(p, "", false).catch(showError);
+  else submit(p, null, false).catch(showError);
 }
-async function submit(p: Profile, secret: string, save: boolean) {
+async function submit(p: Profile, secret: string | null, save: boolean) {
   const t = reconnect.value;
   if (save) {
     const previous = catalog.value.profiles.find((x) => x.id === p.id);
-    if (!p.id || JSON.stringify(t?.profile || previous) !== JSON.stringify(p)) {
-      p = await invoke<Profile>("save_profile", { profile: p });
-      form.value = p;
-      await refresh();
+    if (
+      !p.id ||
+      secret !== null ||
+      JSON.stringify(previous) !== JSON.stringify(p)
+    ) {
+      p = await invoke<Profile>("save_profile", { profile: p, secret });
+      const index = catalog.value.profiles.findIndex(
+        (item) => item.id === p.id,
+      );
+      if (index < 0) catalog.value.profiles.push(p);
+      else catalog.value.profiles[index] = p;
+      reveal(p.folder);
+      secret = null;
     }
   }
   if (!editing.value) {
     if (t) {
       select(t);
-      t.connect(secret, p);
+      t.connect(secret, { ...p, config: { ...p.config } });
     } else {
       const existing = p.id && tabs.value.find((x) => x.profile.id === p.id);
       if (existing) select(existing);
       else {
-        const created = session({ ...p });
+        const created = session({ ...p, config: { ...p.config } });
         tabs.value = [...tabs.value, created];
         select(created);
         nextTick(() => created.connect(secret));
@@ -107,9 +149,18 @@ async function submit(p: Profile, secret: string, save: boolean) {
   reconnect.value = undefined;
 }
 function retry(t: Session) {
-  if (["SSH", "Telnet", "RDP"].includes(t.profile.config.kind))
-    connect(t.profile.config.kind, t.profile, t);
-  else t.connect();
+  const p = catalog.value.profiles.find((item) => item.id === t.profile.id);
+  if (p?.hasSecret && sameLogin(p.config, t.profile.config)) {
+    t.connect(null, { ...p, config: t.profile.config });
+  } else if (["SSH", "Telnet", "RDP"].includes(t.profile.config.kind)) {
+    // An edited profile can point at a different device. Do not send its
+    // password to the old destination, or overwrite it with the tab snapshot.
+    const retryProfile =
+      p && sameLogin(p.config, t.profile.config)
+        ? { ...p, config: t.profile.config }
+        : { ...t.profile, id: 0, version: 0, hasSecret: false };
+    connect(t.profile.config.kind, retryProfile, t);
+  } else t.connect();
 }
 function profileMenu(e: MouseEvent, p: Profile) {
   saved.value = p;
@@ -138,6 +189,7 @@ async function erase(p: Profile) {
     if (t.profile.id === p.id) {
       t.profile.id = 0;
       t.profile.version = 0;
+      t.profile.hasSecret = false;
     }
   await refresh();
 }
@@ -150,6 +202,7 @@ const side = ref(true),
   search = ref(""),
   error = ref("");
 const dialog = ref<HTMLDialogElement>(),
+  results = ref<HTMLElement>(),
   mode = ref(""),
   menu = ref(""),
   pos = ref({ left: "", top: "" });
@@ -231,9 +284,14 @@ watch(
   [tabs, current, mode, menu, form],
   () => {
     for (const t of tabs.value)
-      t.rdp.cover(
-        t !== current.value || !!mode.value || !!menu.value || !!form.value,
-      );
+      if (t.profile.config.kind === "RDP")
+        t.rdp.cover(
+          t !== current.value ||
+            !!mode.value ||
+            (!!menu.value && menu.value !== "find") ||
+            !!form.value,
+          results.value ?? null,
+        );
   },
   { flush: "post" },
 );
@@ -301,47 +359,57 @@ function drag(e: PointerEvent) {
     { once: true },
   );
 }
+function leaveSearch(e: FocusEvent) {
+  if (
+    menu.value === "find" &&
+    !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)
+  )
+    menu.value = "";
+}
 onMounted(() => {
   refresh().catch(showError);
   win.onCloseRequested((e) => {
     e.preventDefault();
     void requestExit();
   });
-  window.addEventListener("keydown", (e) => {
-    if (mode.value || form.value) return;
-    if (e.key === "F11" && current.value?.profile.config.kind === "RDP") {
-      e.preventDefault();
-      const c = current.value.profile.config;
-      c.fullscreen = !c.fullscreen;
-      return;
-    }
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") {
-      e.preventDefault();
-      connect("Terminal");
-      return;
-    }
-    if (e.ctrlKey && e.key.toLowerCase() === "p") {
-      e.preventDefault();
-      document.querySelector<HTMLInputElement>(".search input")?.focus();
-    }
-    if (e.key === "Escape") {
-      menu.value = "";
-      if (current.value?.state.challenge)
-        current.value.answer(current.value.state.challenge, false);
-      else current.value?.focus();
-    }
-    if (menu.value && ["ArrowDown", "ArrowUp"].includes(e.key)) {
-      e.preventDefault();
-      const list = Array.from(
-        document.querySelectorAll<HTMLButtonElement>(".menu button:enabled"),
-      );
-      const i = list.indexOf(document.activeElement as HTMLButtonElement);
-      list[
-        (i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length
-      ]?.focus();
-    }
-  });
+  window.addEventListener("keydown", shortcut);
 });
+onUnmounted(() => window.removeEventListener("keydown", shortcut));
+function shortcut(e: KeyboardEvent) {
+  if (mode.value || form.value) return;
+  if (e.key === "F11" && current.value?.profile.config.kind === "RDP") {
+    e.preventDefault();
+    const c = current.value.profile.config;
+    c.fullscreen = !c.fullscreen;
+    return;
+  }
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") {
+    e.preventDefault();
+    connect("Terminal");
+    return;
+  }
+  if (e.ctrlKey && e.key.toLowerCase() === "p") {
+    e.preventDefault();
+    menu.value = "find";
+    document.querySelector<HTMLInputElement>(".search input")?.focus();
+  }
+  if (e.key === "Escape") {
+    menu.value = "";
+    if (current.value?.state.challenge)
+      current.value.answer(current.value.state.challenge, false);
+    else current.value?.focus();
+  }
+  if (menu.value && ["ArrowDown", "ArrowUp"].includes(e.key)) {
+    e.preventDefault();
+    const list = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".menu button:enabled"),
+    );
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    list[
+      (i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length
+    ]?.focus();
+  }
+}
 </script>
 <template>
   <div
@@ -362,7 +430,7 @@ onMounted(() => {
   >
     <header data-tauri-drag-region>
       <img :src="logo" alt="" width="25" height="25" />ShellMind
-      <div class="search" @pointerdown.stop>
+      <div class="search" @pointerdown.stop @focusout="leaveSearch">
         <Icon name="Search" /><input
           v-model="search"
           aria-label="搜索已保存的会话"
@@ -370,7 +438,7 @@ onMounted(() => {
           @click="menu = 'find'"
           @keydown.enter="matches[0] && launch(matches[0])"
         />
-        <div v-if="menu === 'find'" class="menu results">
+        <div v-if="menu === 'find'" ref="results" class="menu results">
           <button v-for="t in matches" :key="t.id" @click="launch(t)">
             {{ t.name }} · {{ address(t.config) }}
           </button>
@@ -431,43 +499,52 @@ onMounted(() => {
             />
             <p role="alert">{{ folderError }}</p>
           </form>
-          <button
-            v-if="folder !== 1"
-            @click="
-              folder = catalog.folders.find((f) => f[0] === folder)?.[1] || 1
-            "
+          <template
+            v-for="{ folder: f, profile: p, depth } in rows"
+            :key="f ? 'f' + f[0] : p.id"
           >
-            <Icon name="ChevronUp" />上一级
-          </button>
-          <button
-            v-for="f in catalog.folders.filter((f) => f[1] === folder)"
-            :key="'f' + f[0]"
-            @click="folder = f[0]"
-          >
-            <Icon name="ChevronRight" /><Icon name="Folder" />{{ f[2] }}
-          </button>
-          <button
-            v-for="p in catalog.profiles.filter((p) => p.folder === folder)"
-            :key="p.id"
-            class="profile"
-            :class="{
-              selected: selected === p.id || current?.profile.id === p.id,
-            }"
-            :title="p.name + ' · ' + address(p.config)"
-            @click="selected = p.id"
-            @dblclick="launch(p)"
-            @keydown.enter.prevent="launch(p)"
-            @keydown.f2.prevent="connect(p.config.kind, p, undefined, true)"
-            @keydown.delete.prevent="askDelete(p)"
-            @contextmenu.prevent="profileMenu($event, p)"
-          >
-            <span>{{ p.name }}</span><small v-if="width > 218">{{
-              address(p.config)
-            }}</small>
-          </button>
-          <p v-if="!catalog.profiles.some((p) => p.folder === folder)">
-            还没有保存的会话
-          </p>
+            <button
+              v-if="f"
+              class="folder"
+              :title="pathOf(catalog, f[0])"
+              :style="{
+                paddingLeft: 8 + Math.min(depth * 16, width / 3) + 'px',
+              }"
+              :aria-expanded="expanded.has(f[0])"
+              @click="toggleFolder(f[0], f[1])"
+              @keydown.right.prevent="
+                !expanded.has(f[0]) && toggleFolder(f[0], f[1])
+              "
+              @keydown.left.prevent="
+                expanded.has(f[0]) && toggleFolder(f[0], f[1])
+              "
+            >
+              <Icon
+                :name="expanded.has(f[0]) ? 'ChevronDown' : 'ChevronRight'"
+              />
+              <Icon
+                :name="expanded.has(f[0]) ? 'FolderOpen' : 'Folder'"
+              /><span>{{ f[2] }}</span>
+            </button>
+            <button
+              v-else-if="p"
+              class="profile"
+              :style="{
+                paddingLeft: 21 + Math.min(depth * 16, width / 3) + 'px',
+              }"
+              :title="p.name + ' · ' + address(p.config)"
+              @dblclick="launch(p)"
+              @keydown.enter.prevent="launch(p)"
+              @keydown.f2.prevent="connect(p.config.kind, p, undefined, true)"
+              @keydown.delete.prevent="askDelete(p)"
+              @contextmenu.prevent="profileMenu($event, p)"
+            >
+              <span>{{ p.name }}</span><small v-if="width - depth * 16 > 200">{{
+                address(p.config)
+              }}</small>
+            </button>
+          </template>
+          <p v-if="!rows.length && !creating">还没有保存的会话</p>
         </div>
         <footer>
           <button :title="pathOf(catalog, folder)" @click="folder = 1">
@@ -586,11 +663,7 @@ onMounted(() => {
                 ? "已断开，保留 " + t.state.history + " 的输出"
                 : "已取消连接")
             }}<button v-if="!live(t)" @click="retry(t)">重新连接</button
-            ><button
-              v-if="!live(t)"
-              @click="connect(t.profile.config.kind, t.profile, t)"
-            >
-              编辑连接</button
+            ><button v-if="!live(t)" @click="editConnection(t)">编辑连接</button
             ><button v-else @click="t.state.error = ''">关闭</button>
           </div>
         </div>
@@ -654,6 +727,7 @@ onMounted(() => {
       :catalog="catalog"
       :edit="editing"
       :submit="submit"
+      :create-folder="createFolder"
       @cancel="
         editing = false;
         form = undefined;

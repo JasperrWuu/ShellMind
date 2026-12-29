@@ -6,7 +6,7 @@ fn main() {
         .flag("/std:c++17")
         .flag("/EHsc")
         .compile("rdp_host");
-    for lib in ["ole32", "oleaut32", "user32", "uuid"] {
+    for lib in ["ole32", "oleaut32", "user32", "gdi32", "uuid"] {
         println!("cargo:rustc-link-lib={lib}");
     }
     tauri_build::build()
