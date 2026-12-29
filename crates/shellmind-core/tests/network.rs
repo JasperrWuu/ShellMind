@@ -206,6 +206,48 @@ fn ssh_preserves_early_handshake_error() {
     server.join().unwrap();
 }
 #[test]
+fn telnet_waits_for_last_ack_but_stop_cancels_that_wait() {
+    let sessions = Sessions::default();
+    for (session, cancel) in [(1, false), (2, true)] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.write_all(b"!").unwrap();
+        });
+        let t = Target {
+            session,
+            attempt: 1,
+        };
+        let rx = events(
+            &sessions,
+            t,
+            Config::Telnet {
+                user: String::new(),
+                host: "127.0.0.1".into(),
+                port,
+            },
+            Store(Default::default()),
+        );
+        assert!(matches!(next(&rx), Event::Ready));
+        assert!(matches!(next(&rx), Event::Bytes(1, data) if data == b"!"));
+        server.join().unwrap();
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        if cancel {
+            sessions.stop(t, true).unwrap();
+        } else {
+            sessions.ack(t, 1).unwrap();
+        }
+        assert!(matches!(next(&rx), Event::End(None)));
+        if !cancel {
+            sessions.stop(t, true).unwrap();
+        }
+    }
+}
+#[test]
 fn telnet_loopback() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();

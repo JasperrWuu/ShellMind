@@ -9,11 +9,13 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU8, Ordering},
-        mpsc::{self, SyncSender},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
 };
+use tokio::sync::{mpsc as queue, watch};
+use tokio::time::{Instant as Deadline, sleep_until};
 
 pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,10 +38,16 @@ enum Action {
 struct Handle {
     phase: Arc<AtomicU8>,
     attempt: u32,
-    tx: SyncSender<Action>,
-    stop: Arc<AtomicBool>,
+    tx: queue::Sender<Action>,
+    stop: watch::Sender<bool>,
     done: Arc<AtomicBool>,
     next: u32,
+}
+struct Worker {
+    rx: queue::Receiver<Action>,
+    stop: watch::Receiver<bool>,
+    phase: Arc<AtomicU8>,
+    done: Arc<AtomicBool>,
 }
 const STARTING: u8 = 0;
 const TRUST: u8 = 1;
@@ -57,10 +65,7 @@ fn size(cols: u16, rows: u16) -> Result<PtySize> {
     })
 }
 impl Sessions {
-    fn reserve(
-        &self,
-        t: Target,
-    ) -> Result<(mpsc::Receiver<Action>, Arc<AtomicBool>, Arc<AtomicBool>)> {
+    fn reserve(&self, t: Target) -> Result<Worker> {
         let mut map = self.0.lock().unwrap();
         if let Some(h) = map.get(&t.session) {
             if !h.done.load(Ordering::Acquire) || h.attempt.checked_add(1) != Some(t.attempt) {
@@ -69,21 +74,27 @@ impl Sessions {
         } else if t.attempt != 1 || map.len() >= 32 {
             return Err("会话不可用或已达标签上限".into());
         }
-        let (tx, rx) = mpsc::sync_channel(64);
-        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = queue::channel(64);
+        let (stop, cancel) = watch::channel(false);
         let done = Arc::new(AtomicBool::new(false));
+        let phase = Arc::new(AtomicU8::new(STARTING));
         map.insert(
             t.session,
             Handle {
-                phase: Arc::new(AtomicU8::new(STARTING)),
+                phase: phase.clone(),
                 attempt: t.attempt,
                 tx,
-                stop: stop.clone(),
+                stop,
                 done: done.clone(),
                 next: 1,
             },
         );
-        Ok((rx, stop, done))
+        Ok(Worker {
+            rx,
+            stop: cancel,
+            phase,
+            done,
+        })
     }
     pub fn open(
         &self,
@@ -119,8 +130,12 @@ impl Sessions {
     ) -> Result<()> {
         config.validate()?;
         let initial = size(cols, rows)?;
-        let (rx, stop, done) = self.reserve(t)?;
-        let phase = self.0.lock().unwrap()[&t.session].phase.clone();
+        let Worker {
+            rx,
+            stop,
+            phase,
+            done,
+        } = self.reserve(t)?;
         thread::spawn(move || {
             let emit = Arc::new(move |event: Event| {
                 match event {
@@ -147,9 +162,7 @@ impl Sessions {
         let h = map
             .get_mut(&t.session)
             .filter(|h| {
-                h.attempt == t.attempt
-                    && !h.stop.load(Ordering::Acquire)
-                    && !h.done.load(Ordering::Acquire)
+                h.attempt == t.attempt && !*h.stop.borrow() && !h.done.load(Ordering::Acquire)
             })
             .ok_or("连接已结束")?;
         let answering = matches!(action, Action::Answer(_));
@@ -164,10 +177,13 @@ impl Sessions {
                 return Err("输入序号不连续".into());
             }
         }
-        h.tx.try_send(action).map_err(|_| "终端繁忙或已关闭")?;
+        let permit = h.tx.try_reserve().map_err(|_| "终端繁忙或已关闭")?;
+        // The worker can emit Ready immediately after receiving the answer.
+        // Change phase before publishing it, never after.
         if answering {
             h.phase.store(STARTING, Ordering::Release)
         }
+        permit.send(action);
         if seq.is_some() {
             h.next += 1
         }
@@ -186,18 +202,20 @@ impl Sessions {
         self.send(t, Action::Ack(n), None)
     }
     pub fn stop(&self, t: Target, remove: bool) -> Result<()> {
+        self.stop_before(t, remove, Instant::now() + Duration::from_secs(5))
+    }
+    fn stop_before(&self, t: Target, remove: bool, deadline: Instant) -> Result<()> {
         let done = {
             let map = self.0.lock().unwrap();
             let h = map
                 .get(&t.session)
                 .filter(|h| h.attempt == t.attempt)
                 .ok_or("会话已过期")?;
-            h.stop.store(true, Ordering::Release);
+            h.stop.send_replace(true);
             h.done.clone()
         };
-        let start = Instant::now();
         while !done.load(Ordering::Acquire) {
-            if start.elapsed() > Duration::from_secs(5) {
+            if Instant::now() >= deadline {
                 return Err("仍在清理会话，请稍后再试".into());
             }
             thread::sleep(Duration::from_millis(10))
@@ -211,13 +229,15 @@ impl Sessions {
         Ok(())
     }
     pub fn shutdown(&self) {
+        // Signal every tab first and share a single cleanup budget across tabs.
+        let deadline = Instant::now() + Duration::from_secs(5);
         let targets: Vec<_> = self
             .0
             .lock()
             .unwrap()
             .iter()
             .map(|(&session, h)| {
-                h.stop.store(true, Ordering::Release);
+                h.stop.send_replace(true);
                 Target {
                     session,
                     attempt: h.attempt,
@@ -225,7 +245,47 @@ impl Sessions {
             })
             .collect();
         for t in targets {
-            let _ = self.stop(t, true);
+            let _ = self.stop_before(t, true, deadline);
+        }
+    }
+}
+
+// Limit the amount of unpainted output and wait for the final ACK on EOF.
+// The timeout starts on the first outstanding frame, never during idle time.
+struct OutputWindow {
+    sent: u32,
+    acked: u32,
+    deadline: Deadline,
+}
+impl OutputWindow {
+    const LIMIT: Duration = Duration::from_secs(10);
+    fn new() -> Self {
+        Self {
+            sent: 0,
+            acked: 0,
+            deadline: Deadline::now(),
+        }
+    }
+    fn pending(&self) -> bool {
+        self.sent > self.acked
+    }
+    fn can_read(&self) -> bool {
+        self.sent - self.acked < 16
+    }
+    fn send(&mut self, data: Vec<u8>, emit: &dyn Fn(Event) -> bool) -> Result<()> {
+        if !self.pending() {
+            self.deadline = Deadline::now() + Self::LIMIT;
+        }
+        self.sent += 1;
+        if !emit(Event::Bytes(self.sent, data)) {
+            return Err("终端视图已关闭".into());
+        }
+        Ok(())
+    }
+    fn ack(&mut self, n: u32) {
+        if n > self.acked && n <= self.sent {
+            self.acked = n;
+            self.deadline = Deadline::now() + Self::LIMIT;
         }
     }
 }
@@ -235,8 +295,8 @@ fn run(
     initial: PtySize,
     cwd: Option<String>,
     is_cmd: bool,
-    rx: mpsc::Receiver<Action>,
-    stop: Arc<AtomicBool>,
+    mut rx: queue::Receiver<Action>,
+    mut stop: watch::Receiver<bool>,
     emit: &impl Fn(Event) -> bool,
 ) -> Result<()> {
     let mut cmd = CommandBuilder::new(
@@ -261,6 +321,10 @@ fn run(
         return Err("起始目录不存在".into());
     }
     cmd.cwd(dir);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|_| "无法启动本地终端任务")?;
     let pair = native_pty_system()
         .openpty(initial)
         .map_err(|_| "无法创建 Windows 伪控制台")?;
@@ -271,7 +335,7 @@ fn run(
         .spawn_command(cmd)
         .map_err(|_| "无法启动本地终端")?;
     drop(pair.slave);
-    let (out, output) = mpsc::sync_channel(8);
+    let (out, mut output) = queue::channel(8);
     let read = thread::spawn(move || {
         let mut buf = [0; 32768];
         let mut draining = false;
@@ -279,7 +343,7 @@ fn run(
             if n == 0 {
                 break;
             }
-            if !draining && out.send(buf[..n].to_vec()).is_err() {
+            if !draining && out.blocking_send(buf[..n].to_vec()).is_err() {
                 draining = true
             }
         }
@@ -288,73 +352,63 @@ fn run(
     let cancelled = stop.clone();
     let write = thread::spawn(move || {
         while let Ok(data) = input.recv() {
-            if cancelled.load(Ordering::Acquire) || writer.write_all(&data).is_err() {
+            if *cancelled.borrow() {
+                break;
+            }
+            if writer.write_all(&data).is_err() {
                 break;
             }
         }
     });
     let mut master = Some(pair.master);
     let mut closer = None;
-    let result = (|| {
-        if stop.load(Ordering::Acquire) || !emit(Event::Ready) {
+    let result = rt.block_on(async {
+        if *stop.borrow() {
             return Ok(());
         }
-        let (mut sent, mut acked) = (0, 0);
-        let mut progress = Instant::now();
+        if !emit(Event::Ready) {
+            return Ok(());
+        }
+        let mut window = OutputWindow::new();
         let mut eof = false;
-        while !stop.load(Ordering::Acquire) {
-            if master.is_some() && child.try_wait().map_err(|_| "无法查询进程")?.is_some() {
-                // Close can generate a final frame. Keep consuming the reader concurrently.
-                let p = master.take().unwrap();
-                closer = Some(thread::spawn(move || drop(p)));
-            }
-            if sent > acked && progress.elapsed() > Duration::from_secs(10) {
-                return Err("终端未响应，输出可能不完整".to_string());
-            }
-            if eof && sent == acked {
-                break;
-            }
-            let mut busy = false;
-            if !eof && sent - acked < 16 {
-                match output.try_recv() {
-                    Ok(data) => {
-                        if sent == acked {
-                            progress = Instant::now()
-                        }
-                        sent += 1;
-                        if !emit(Event::Bytes(sent, data)) {
-                            return Err("终端视图已关闭".into());
-                        }
-                        busy = true
+        // ConPTY can leave the reader open until the master closes. Only child
+        // exit needs a timer. Bytes, commands and cancellation wake us directly.
+        let mut check = tokio::time::interval(Duration::from_millis(100));
+        check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        while !eof || window.pending() {
+            tokio::select! {
+                _ = stop.changed() => break,
+                _ = check.tick(), if master.is_some() => {
+                    if child.try_wait().map_err(|_| "无法查询进程")?.is_some() {
+                        // Close can generate a final frame. Keep the reader alive.
+                        let p = master.take().unwrap();
+                        closer = Some(thread::spawn(move || drop(p)));
                     }
-                    Err(mpsc::TryRecvError::Disconnected) => eof = true,
+                }
+                _ = sleep_until(window.deadline), if window.pending() => {
+                    return Err("终端未响应，输出可能不完整".into());
+                }
+                data = output.recv(), if !eof && window.can_read() => match data {
+                    Some(data) => window.send(data, emit)?,
+                    None => eof = true,
+                },
+                action = rx.recv() => match action {
+                    Some(Action::Ack(n)) => window.ack(n),
+                    Some(Action::Input(bytes)) if !eof => {
+                        tx.try_send(bytes).map_err(|_| "输入繁忙，写入结果未知")?
+                    }
+                    Some(Action::Size(s)) => {
+                        if let Some(p) = &master {
+                            p.resize(s).map_err(|_| "调整终端尺寸失败")?
+                        }
+                    }
+                    None => break,
                     _ => {}
                 }
             }
-            match rx.recv_timeout(if busy {
-                Duration::ZERO
-            } else {
-                Duration::from_millis(3)
-            }) {
-                Ok(Action::Ack(n)) if n > acked && n <= sent => {
-                    acked = n;
-                    progress = Instant::now()
-                }
-                Ok(Action::Input(bytes)) => {
-                    tx.try_send(bytes).map_err(|_| "输入繁忙，写入结果未知")?
-                }
-                Ok(Action::Size(s)) => {
-                    if let Some(p) = &master {
-                        p.resize(s).map_err(|_| "调整终端尺寸失败")?
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                _ => {}
-            }
         }
         Ok(())
-    })();
-    stop.store(true, Ordering::Release);
+    });
     drop(output);
     drop(tx);
     let _ = child.kill();
@@ -377,13 +431,51 @@ pub fn ports() -> Result<Vec<String>> {
 mod tests {
     use super::*;
     #[test]
+    fn cumulative_ack_releases_only_outstanding_output() {
+        let mut window = OutputWindow::new();
+        for _ in 0..16 {
+            window.send(vec![42], &|_| true).unwrap();
+        }
+        assert!(!window.can_read());
+        let deadline = window.deadline;
+        window.ack(17);
+        assert!(!window.can_read());
+        assert_eq!(window.deadline, deadline);
+        window.ack(12);
+        assert!(window.can_read() && window.pending());
+        let deadline = window.deadline;
+        window.ack(11);
+        window.ack(12);
+        assert_eq!(window.acked, 12);
+        assert_eq!(window.deadline, deadline);
+        window.ack(16);
+        assert!(!window.pending());
+    }
+
+    #[test]
+    fn trust_reply_is_accepted_once_and_does_not_revert_ready_state() {
+        let sessions = Sessions::default();
+        let t = Target {
+            session: 2,
+            attempt: 1,
+        };
+        let Worker { mut rx, phase, .. } = sessions.reserve(t).unwrap();
+        phase.store(TRUST, Ordering::Release);
+        sessions.answer(t, true).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(Action::Answer(true))));
+        assert!(sessions.answer(t, true).is_err());
+        assert!(sessions.input(t, 1, vec![42]).is_err());
+        phase.store(ONLINE, Ordering::Release);
+        sessions.input(t, 1, vec![42]).unwrap();
+    }
+    #[test]
     fn mock_transport_orders_input_and_rejects_stale_messages() {
         let sessions = Sessions::default();
         let t = Target {
             session: 3,
             attempt: 1,
         };
-        let (rx, stop, done) = sessions.reserve(t).unwrap();
+        let Worker { mut rx, done, .. } = sessions.reserve(t).unwrap();
         assert!(sessions.answer(t, true).is_err());
         assert!(sessions.input(t, 1, vec![1]).is_err());
         sessions.0.lock().unwrap()[&t.session]
@@ -398,11 +490,13 @@ mod tests {
             assert!(matches!(rx.try_recv(),Ok(Action::Input(b)) if b==[n]));
         }
         assert!(rx.try_recv().is_err());
-        stop.store(true, Ordering::Release);
+        sessions.0.lock().unwrap()[&t.session]
+            .stop
+            .send_replace(true);
         assert!(sessions.input(t, 3, vec![3]).is_err());
         done.store(true, Ordering::Release);
         let newer = Target { attempt: 2, ..t };
-        let (_rx, _, _) = sessions.reserve(newer).unwrap();
+        let _worker = sessions.reserve(newer).unwrap();
         assert!(sessions.ack(t, 5).is_err());
         assert!(sessions.resize(t, 80, 30).is_err());
         assert!(sessions.stop(t, true).is_err());
@@ -415,7 +509,7 @@ mod tests {
                 session,
                 attempt: 1,
             };
-            let (_rx, _, done) = sessions.reserve(target).unwrap();
+            let Worker { done, .. } = sessions.reserve(target).unwrap();
             done.store(true, Ordering::Release);
             sessions.stop(target, true).unwrap();
         }

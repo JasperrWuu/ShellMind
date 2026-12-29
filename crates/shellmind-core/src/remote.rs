@@ -1,13 +1,10 @@
-use super::{
-    Action, Arc, AtomicBool, Config, Duration, Event, Instant, Ordering, PtySize, Result, Store,
-    mpsc,
-};
+use super::{Action, Arc, Config, Duration, Event, OutputWindow, PtySize, Result, Store};
 use russh::{AlgorithmKind, ChannelMsg, cipher, client, kex, keys::*};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
-    sync::oneshot,
-    time::{sleep, timeout},
+    sync::{mpsc, oneshot, watch},
+    time::{sleep, sleep_until, timeout},
 };
 use tokio_serial::SerialStream;
 mod telnet;
@@ -149,7 +146,7 @@ struct Connection {
 }
 impl Connection {
     async fn ssh(
-        &self,
+        &mut self,
         host: String,
         port: u16,
         user: String,
@@ -178,18 +175,10 @@ impl Connection {
             if !(self.emit)(Event::Trust(algorithm, fp)) {
                 return Err("窗口已关闭".into());
             }
-            let wait = async {
-                loop {
-                    if let Ok(Action::Answer(ok)) = self.rx.try_recv() {
-                        break ok;
-                    }
-                    sleep(Duration::from_millis(20)).await;
-                }
-            };
-            if !timeout(Duration::from_secs(180), wait)
+            let answer = timeout(Duration::from_secs(180), self.rx.recv())
                 .await
-                .map_err(|_| "主机确认已超时")?
-            {
+                .map_err(|_| "主机确认已超时")?;
+            if !matches!(answer, Some(Action::Answer(true))) {
                 return Err("已取消信任".into());
             }
             self.store.trusted(&host, port, &blob, true)?;
@@ -258,7 +247,7 @@ impl Connection {
         .await
         .map_err(|_| "SSH 验证或启动超时")?
     }
-    async fn start(&self, c: Config, secret: String) -> Result<Transport> {
+    async fn start(&mut self, c: Config, secret: String) -> Result<Transport> {
         match c {
             Config::SSH {
                 host,
@@ -317,49 +306,53 @@ impl Connection {
             _ => Err("不支持此连接方式".into()),
         }
     }
-    async fn drive(&self, c: Config, secret: String) -> Result<()> {
+    async fn drive(&mut self, c: Config, secret: String) -> Result<()> {
         let mut io = self.start(c, secret).await?;
         if !(self.emit)(Event::Ready) {
             return Ok(());
         }
-        let (mut sent, mut ack) = (0u32, 0u32);
-        let mut progress = Instant::now();
+        let mut window = OutputWindow::new();
         let mut buffer = [0; 16384];
-        let mut tick = tokio::time::interval(Duration::from_millis(5));
         let mut ended = false;
-        loop {
-            if ended && sent == ack {
-                return Ok(());
-            }
-            if sent > ack && progress.elapsed() > Duration::from_secs(10) {
-                return Err("终端未响应，输出可能不完整".into());
-            }
+        let mut login_pending = matches!(io, Transport::Tcp(..));
+        let expiry = sleep(Duration::from_secs(30));
+        tokio::pin!(expiry);
+        while !ended || window.pending() {
             tokio::select! {
-            _=tick.tick()=>{
-            if let Transport::Tcp(_,t)=&mut io{t.expire_login()}
-            for _ in 0..32{
-            let Ok(a)=self.rx.try_recv() else{break};
-            match a{
-            Action::Ack(n) if n<=sent&&n>ack=>{ack=n;progress=Instant::now()},
-            Action::Input(_) | Action::Size(_) if !ended=>timeout(LIMIT,io.write(a)).await.map_err(|_|"写入超时，执行结果未知")??,
-            _=>{}
-            }
-            }
-            },
-            chunk=io.read(&mut buffer),if !ended&&sent-ack<16=>{
-            let Some(data)=chunk? else{ended=true;continue};
-            let data=if let Transport::Tcp(tcp,t)=&mut io{
-            let(out,reply)=t.decode(&data);
-            if !reply.is_empty(){timeout(LIMIT,tcp.write_all(&reply)).await.map_err(|_|"协商超时")?.map_err(|_|"协商中断")?}
-            out
-            }else{data};
-            if data.is_empty(){continue}
-            if ack==sent{progress=Instant::now()}
-            sent+=1;
-            if !(self.emit)(Event::Bytes(sent,data)){return Err("终端视图不可用".into())}
-            }
+                _ = &mut expiry, if login_pending => {
+                    login_pending = false;
+                    if let Transport::Tcp(_, t) = &mut io {
+                        t.expire_login();
+                    }
+                }
+                _ = sleep_until(window.deadline), if window.pending() => {
+                    return Err("终端未响应，输出可能不完整".into());
+                }
+                action = self.rx.recv() => match action {
+                    Some(Action::Ack(n)) => window.ack(n),
+                    Some(a @ (Action::Input(_) | Action::Size(_))) if !ended => {
+                        timeout(LIMIT, io.write(a)).await.map_err(|_| "写入超时，执行结果未知")??;
+                    }
+                    None => break,
+                    _ => {}
+                },
+                chunk = io.read(&mut buffer), if !ended && window.can_read() => {
+                    let Some(data) = chunk? else { ended = true; continue };
+                    let data = if let Transport::Tcp(tcp, t) = &mut io {
+                        let (out, reply) = t.decode(&data);
+                        if !reply.is_empty() {
+                            timeout(LIMIT, tcp.write_all(&reply)).await
+                                .map_err(|_| "协商超时")?.map_err(|_| "协商中断")?;
+                        }
+                        out
+                    } else { data };
+                    if !data.is_empty() {
+                        window.send(data, &*self.emit)?;
+                    }
+                }
             }
         }
+        Ok(())
     }
 }
 impl Transport {
@@ -380,7 +373,10 @@ impl Transport {
                 Ok(Some(buf[..n].to_vec()))
             }
             Self::Serial(s) => {
-                let n = s.read(buf).await.map_err(|_| "串口连接中断，请刷新设备")?;
+                let n = s
+                    .read(buf)
+                    .await
+                    .map_err(|_| "串口连接中断，请检查设备后重新连接")?;
                 if n == 0 {
                     return Err("串口设备已断开".into());
                 }
@@ -416,14 +412,14 @@ pub fn run(
     secret: String,
     store: Store,
     rx: mpsc::Receiver<Action>,
-    stop: Arc<AtomicBool>,
+    mut stop: watch::Receiver<bool>,
     emit: Sink,
 ) -> Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "无法启动连接任务")?;
-    let conn = Connection {
+    let mut conn = Connection {
         size,
         store,
         rx,
@@ -431,8 +427,9 @@ pub fn run(
     };
     rt.block_on(async {
         tokio::select! {
-        result=conn.drive(c,secret)=>result,
-        _=async{while !stop.load(Ordering::Acquire){sleep(Duration::from_millis(10)).await}}=>Ok(())
+            biased;
+            _ = stop.changed() => Ok(()),
+            result = conn.drive(c, secret) => result,
         }
     })
 }

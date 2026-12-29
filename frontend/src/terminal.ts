@@ -3,18 +3,44 @@ import { desktop } from "./rdp";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { reactive, nextTick } from "vue";
-import { colors, typography } from "../../ShellMind-MVP/05-Spec/tokens.json";
+import { computed, reactive, nextTick, watchEffect } from "vue";
+import {
+  dark,
+  fontFamily,
+  fontHeight,
+  prefs,
+  scheme,
+  settingsKey,
+} from "./appearance";
+import { highlightTerminal } from "./highlight";
 
 import { address, type Profile } from "./connections";
 type Challenge = { algorithm: string; fingerprint: string };
 type Frame =
   | ({ type: "trust" } & Challenge)
   | { type: "ready" }
-  | { type: "data"; seq: number; bytes: number[] }
+  | ArrayBuffer
   | { type: "end"; error?: string };
 type Status = "正在连接" | "已连接" | "已断开" | "连接失败" | "正在断开";
 let counter = 0;
+const encoder = new TextEncoder();
+// Share the same theme object across tabs. xterm invalidates the whole screen
+// if it sees a new theme, even when only the font or cursor shape changed.
+const theme = computed(() => {
+  const s = scheme.value;
+  return {
+    background: s.background,
+    foreground: s.foreground,
+    cursor: s.cursor,
+    cursorAccent: s.background,
+    selectionBackground: dark.value ? "#554335" : "#e6c3ae",
+    red: s.alert,
+    green: s.date,
+    yellow: s.info,
+    blue: dark.value ? "#86B7F4" : "#275DA9",
+  };
+});
+
 export function session(initial: Profile) {
   const id = ++counter;
   const profile = reactive(initial);
@@ -40,9 +66,23 @@ export function session(initial: Profile) {
   function report(err: unknown) {
     state.error = String(err);
   }
+  function ended(error?: string) {
+    // Only this attempt's ready state counts. The old screen can still be
+    // visible when a reconnect fails before it reaches the remote endpoint.
+    if (state.status !== "正在连接" && state.status !== "已连接") return;
+    state.challenge = null;
+    if (term) term.options.disableStdin = true;
+    state.status = error && state.status === "正在连接" ? "连接失败" : "已断开";
+    state.error = error || "";
+  }
   function layout() {
     if (!term || !fit || !host.clientWidth || !host.clientHeight) return;
-    fit.fit();
+    const size = fit.proposeDimensions();
+    if (!size) return;
+    // Match the PTY limits on very large or high-DPI monitors.
+    const cols = Math.min(1000, size.cols),
+      rows = Math.min(500, size.rows);
+    if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
     if (state.cols === term.cols && state.rows === term.rows) return;
     state.cols = term.cols;
     state.rows = term.rows;
@@ -53,7 +93,7 @@ export function session(initial: Profile) {
         cols: term.cols,
         rows: term.rows,
       }).catch((e) => {
-        if (dest.attempt === attempt) report(e);
+        if (dest.attempt === attempt && state.status === "已连接") report(e);
       });
   }
   const rdp = desktop(host, id);
@@ -62,37 +102,52 @@ export function session(initial: Profile) {
     rdp.update();
   });
   observer.observe(host);
-  let removeRail: (() => void) | undefined;
-  function mount() {
-    removeRail?.();
+  let detach: (() => void) | undefined;
+  function mount(dest: ReturnType<typeof target>) {
+    detach?.();
     term?.dispose();
     const x = new Terminal({
-      fontFamily: typography.terminal.join(", "),
-      fontSize: 14,
-      lineHeight: 1.5,
       scrollback: 5000,
-      cursorBlink: true,
       allowProposedApi: false,
-      theme: {
-        background: colors.paper,
-        foreground: colors.ink,
-        cursor: colors.accent,
-        selectionBackground: "#e6c3ae",
-        red: colors.red,
-        green: colors.green,
-        yellow: colors.warn,
-      },
+    });
+    const unwatch = watchEffect(() => {
+      x.options = {
+        fontFamily: fontFamily.value,
+        fontSize: prefs.size,
+        fontWeight: prefs.weight,
+        fontWeightBold: Math.min(900, prefs.weight + 300),
+        lineHeight: (fontHeight.value + prefs.line) / fontHeight.value,
+        letterSpacing: prefs.letter,
+        cursorBlink: prefs.blink,
+        cursorStyle: prefs.shape,
+        cursorInactiveStyle: prefs.shape,
+        theme: theme.value,
+      };
+      if (term === x)
+        nextTick(() => {
+          if (term === x) layout();
+        });
     });
     term = x;
     fit = new FitAddon();
     x.loadAddon(fit);
-    const dest = target();
+    const online = () =>
+      term === x && state.status === "已连接" && dest.attempt === attempt;
+    // xterm parses multiple writes in one pass. Both backends accept the
+    // highest contiguous parsed sequence as a cumulative acknowledgement.
+    let parsed = 0;
+    x.onWriteParsed(() => {
+      if (!parsed || !online()) return;
+      invoke("ack", { target: dest, seq: parsed }).catch((e) => {
+        if (online()) report(e);
+      });
+      parsed = 0;
+    });
     let seq = 0,
       pending = 0,
       inputChain = Promise.resolve();
     function send(bytes: Uint8Array) {
-      if (term !== x || state.status !== "已连接" || dest.attempt !== attempt)
-        return;
+      if (!online()) return;
       if (bytes.length > 32768 || pending >= 32) {
         report("输入过长或终端繁忙，本次输入未发送");
         return;
@@ -100,12 +155,7 @@ export function session(initial: Profile) {
       pending++;
       inputChain = inputChain
         .then(async () => {
-          if (
-            term !== x ||
-            state.status !== "已连接" ||
-            dest.attempt !== attempt
-          )
-            return;
+          if (!online()) return;
           await invoke("input", {
             target: dest,
             seq: seq + 1,
@@ -114,13 +164,14 @@ export function session(initial: Profile) {
           seq++;
         })
         .catch((e) => {
-          if (term === x && dest.attempt === attempt) report(e);
+          if (online()) report(e);
         })
         .finally(() => pending--);
     }
-    x.onData((data) => send(new TextEncoder().encode(data)));
+    x.onData((data) => send(encoder.encode(data)));
     x.onBinary((data) => send(Uint8Array.from(data, (ch) => ch.charCodeAt(0))));
     x.attachCustomKeyEventHandler((e) => {
+      if (settingsKey(e)) return false;
       if (
         e.key === "Backspace" &&
         !e.isComposing &&
@@ -148,20 +199,28 @@ export function session(initial: Profile) {
       return !(e.ctrlKey && e.key.toLowerCase() === "p");
     });
     x.open(host);
-    removeRail = scrollbar(host, x);
-    // xterm multiplies the font's measured cell height, not the CSS font size.
-    const screen = host.querySelector<HTMLElement>(".xterm-screen");
-    if (screen?.clientHeight) {
-      x.options.lineHeight = Math.max(
-        1,
-        (21 * x.rows * x.options.lineHeight!) / screen.clientHeight,
-      );
-    }
+    const removeRail = scrollbar(host, x);
+    const removeHighlight = highlightTerminal(x);
+    detach = () => {
+      unwatch();
+      removeHighlight?.();
+      removeRail();
+    };
     state.cols = state.rows = 0;
     layout();
     if (host.clientWidth && !document.querySelector("dialog[open]")) x.focus();
+    return (frame: ArrayBuffer) => {
+      if (!online()) return;
+      if (frame.byteLength < 4) return report("终端输出帧不完整");
+      const n = new DataView(frame).getUint32(0, true);
+      x.write(new Uint8Array(frame, 4), () => {
+        parsed = n;
+      });
+    };
   }
   function connect(secret: string | null = null, updated?: Profile) {
+    if (attempt && ["正在连接", "已连接", "正在断开"].includes(state.status))
+      return;
     if (updated) Object.assign(profile, updated);
     const saved =
       secret === null && profile.hasSecret
@@ -179,56 +238,33 @@ export function session(initial: Profile) {
           secret,
           (value, error) => {
             if (attempt !== dest.attempt || state.status === "正在断开") return;
-            state.status =
-              value === 1 ? "已连接" : error ? "连接失败" : "已断开";
-            state.error = error || "";
+            if (value === 1) state.status = "已连接";
+            else ended(error);
           },
           saved,
         )
         .catch((e) => {
-          state.status = "连接失败";
-          report(e);
+          if (attempt === dest.attempt) ended(String(e));
         });
       return;
     }
     const channel = new Channel<Frame>();
+    let write: ReturnType<typeof mount> | undefined;
     channel.onmessage = (f) => {
       if (attempt !== dest.attempt) return;
+      if (f instanceof ArrayBuffer) return write?.(f);
       if (f.type === "trust") {
-        state.challenge = f;
+        if (state.status === "正在连接") state.challenge = f;
         return;
       }
       if (f.type === "ready") {
-        state.challenge = null;
-        state.history = address(profile.config);
         if (state.status === "正在连接") {
+          state.challenge = null;
+          state.history = address(profile.config);
           state.status = "已连接";
-          mount();
+          write = mount(dest);
         }
-      } else if (f.type === "data") {
-        const x = term;
-        if (state.status === "已连接")
-          x?.write(new Uint8Array(f.bytes), () => {
-            if (
-              term === x &&
-              attempt === dest.attempt &&
-              state.status === "已连接"
-            )
-              invoke("ack", { target: dest, seq: f.seq }).catch((e) => {
-                if (
-                  term === x &&
-                  state.status === "已连接" &&
-                  attempt === dest.attempt
-                )
-                  report(e);
-              });
-          });
-      } else {
-        state.challenge = null;
-        if (term) term.options.disableStdin = true;
-        state.status = f.error ? "连接失败" : "已断开";
-        state.error = f.error || "";
-      }
+      } else ended(f.error);
     };
     opening = invoke<void>("open", {
       target: dest,
@@ -242,16 +278,17 @@ export function session(initial: Profile) {
         registered = true;
       })
       .catch((e) => {
+        if (attempt !== dest.attempt) return;
         attempt--;
-        state.status = "连接失败";
-        report(e);
+        ended(String(e));
       });
   }
   async function stop(remove: boolean) {
-    await opening;
+    // Block late ready/trust frames immediately, even while open is pending.
     state.status = "正在断开";
     state.challenge = null;
     if (term) term.options.disableStdin = true;
+    await opening;
     if (profile.config.kind === "RDP") await rdp.close();
     if (registered) await invoke("stop", { target: target(), remove });
     state.status = "已断开";
@@ -259,7 +296,7 @@ export function session(initial: Profile) {
     if (remove) {
       attempt++;
       observer.disconnect();
-      removeRail?.();
+      detach?.();
       term?.dispose();
       host.remove();
     }
@@ -274,7 +311,10 @@ export function session(initial: Profile) {
     answer: async (challenge: Challenge, accept: boolean) => {
       if (state.challenge !== challenge) return;
       state.challenge = null;
-      await invoke("answer", { target: target(), accept }).catch(report);
+      const dest = target();
+      await invoke("answer", { target: dest, accept }).catch((e) => {
+        if (attempt === dest.attempt && state.status === "正在连接") report(e);
+      });
     },
     state,
     host,

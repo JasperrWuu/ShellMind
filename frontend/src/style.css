@@ -12,8 +12,7 @@ body {
   overflow: hidden;
 }
 button,
-input,
-select {
+input {
   color: inherit;
   font: inherit;
   background: none;
@@ -143,6 +142,7 @@ aside[inert] {
   line-height: 31px;
 }
 .grip {
+  touch-action: none;
   position: absolute;
   right: -3px;
   width: 6px;
@@ -152,7 +152,7 @@ aside[inert] {
   z-index: 1;
 }
 section {
-  padding: 13px 0;
+  padding: 12px 0;
   margin: 0 17px;
   border-bottom: 1px solid var(--line);
 }
@@ -161,7 +161,7 @@ section button,
   justify-content: start;
   width: 100%;
   padding: 0 10px;
-  gap: 14px;
+  gap: 12px;
 }
 section button {
   height: 34px;
@@ -173,10 +173,9 @@ section button {
 .menu p {
   font-size: 13px;
   color: var(--muted);
-  margin: 10px 18px;
+  margin: 10px 18px 2px;
 }
 .sessions button,
-aside footer button:first-of-type,
 h2 button,
 em {
   margin-left: auto;
@@ -210,7 +209,10 @@ nav > button {
   background: var(--paper);
 }
 .tab button:first-child {
-  padding-left: 12px;
+  display: block;
+  text-overflow: ellipsis;
+  text-align: left;
+  padding-left: 14px;
   flex: 1;
   white-space: nowrap;
   justify-content: start;
@@ -259,22 +261,19 @@ footer {
   margin-top: auto;
   flex: none;
   height: 30px;
-  padding: 0 22px;
+  padding: 0 20px;
   gap: 12px;
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--muted);
 }
 aside footer {
-  padding: 0 10px;
+  padding: 0 12px;
   gap: 3px;
   color: var(--ink);
   font-size: 13px;
 }
-aside footer i {
-  margin-right: 6px;
-}
-footer span {
+article footer span {
   border-left: 1px solid var(--border);
   padding-left: 12px;
 }
@@ -326,8 +325,7 @@ button.primary:active:enabled {
   color: inherit;
 }
 .menu,
-dialog,
-.notice {
+dialog {
   border: 1px solid #dcd8ce;
   background: var(--white);
   box-shadow:
@@ -339,15 +337,13 @@ dialog,
   position: fixed;
   z-index: 4;
   padding: 6px;
-  width: 210px;
+  width: 248px;
 }
 .results {
   position: absolute;
   top: 34px;
   left: 0;
   width: 100%;
-  max-height: 320px;
-  overflow: auto;
 }
 dialog {
   color: inherit;
@@ -372,21 +368,19 @@ label {
   margin: 18px 0;
 }
 label input,
-select,
+.secondary,
 .actions button:not(.primary) {
   height: 34px;
   border-radius: 6px;
   border: 1px solid var(--border);
   padding: 0 10px;
 }
-label input,
-select {
+label input {
   display: block;
   margin-top: 7px;
   width: 100%;
 }
 label input:focus,
-select:focus,
 .search:focus-within {
   outline: 0;
   border-color: var(--accent);
@@ -412,27 +406,52 @@ select:focus,
 }
 .terminal-host {
   position: absolute;
-  inset: 8px 0 8px 12px;
+  inset: var(--term-y) var(--term-x);
   overflow: hidden;
 }
+.pane:not(.desktop) {
+  background: var(--term-background);
+}
 .terminal-host .xterm-viewport {
-  background-color: var(--paper);
+  background-color: var(--term-background);
+}
+.xterm .xterm-rows .xterm-cursor-blink {
+  animation-duration: var(--blink-period) !important;
+}
+::highlight(shell-date) {
+  color: var(--term-date);
+}
+::highlight(shell-alert) {
+  color: var(--term-alert);
+}
+::highlight(shell-keyword) {
+  color: var(--term-keyword);
+}
+::highlight(shell-info) {
+  color: var(--term-info);
+}
+.dark {
+  color-scheme: dark;
+}
+.dark .search,
+.dark .menu,
+.dark dialog,
+.dark .trust,
+.dark .toast {
+  border-color: var(--line);
+}
+.dark button.primary {
+  color: #251e1a;
+}
+.dark button.primary:hover:enabled {
+  background: #ffb090;
+}
+.dark .toggle::after {
+  background: var(--border);
 }
 .screen,
 .xterm {
   height: 100%;
-}
-.notice {
-  position: absolute;
-  bottom: 18px;
-  left: 24px;
-  padding: 8px 14px;
-  gap: 20px;
-  color: var(--muted);
-}
-.notice button {
-  color: var(--accent);
-  padding: 0 8px;
 }
 .library {
   overflow: auto;
@@ -449,7 +468,7 @@ select:focus,
 .library p {
   color: var(--muted);
   font-size: 13px;
-  margin: 12px 6px;
+  margin: 6px 8px;
 }
 .library input {
   height: 32px;
@@ -466,30 +485,16 @@ select:focus,
 .folder svg {
   width: 16px;
   height: 16px;
-  color: var(--muted);
+  color: var(--ink);
 }
-.library button span,
-.profile small,
-aside footer button:first-child {
+.library button span {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.profile small {
-  margin-left: auto;
-  max-width: 55%;
-  color: var(--muted);
-  font:
-    13px Consolas,
-    monospace;
-}
 .library .profile:active:enabled {
   color: var(--accent);
   background: var(--selected);
-}
-aside footer button:first-child {
-  margin-left: 0;
-  margin-right: auto;
 }
 .trust,
 .toast {
@@ -505,31 +510,14 @@ aside footer button:first-child {
   max-width: 95%;
   overflow-wrap: anywhere;
 }
-.trust {
-  width: 485px;
-}
-.trust code {
-  user-select: text;
-}
 .toast {
   top: auto;
   bottom: 38px;
   padding: 10px 18px;
 }
-.notice {
-  max-width: 95%;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-}
-.tab button:first-child {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: left;
-}
 .tab b {
   display: inline-block;
-  margin-right: 14px;
+  margin-right: 10px;
   vertical-align: 2px;
 }
 article footer {
@@ -614,9 +602,116 @@ h2 button {
 dialog {
   overflow-wrap: anywhere;
 }
-.desktop.connecting .terminal-host {
-  bottom: 76px;
+
+.search-list {
+  overflow: auto;
+  max-height: min(306px, 60vh);
+  overscroll-behavior: contain;
 }
-.desktop .notice {
-  bottom: 12px;
+.results button {
+  color: var(--ink);
+  gap: 10px;
+  text-align: left;
+}
+.results button i,
+.results button small,
+.results p i {
+  color: var(--muted);
+}
+.results p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px;
+}
+.results button small {
+  font:
+    13px Consolas,
+    monospace;
+  margin-left: auto;
+  max-width: 52%;
+  flex-shrink: 0;
+}
+.results button span,
+.results button small,
+.endpoint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 7px;
+}
+.context button + button {
+  margin-top: 4px;
+}
+.context button {
+  gap: 10px;
+}
+.menu .destructive,
+.danger h2 > i {
+  color: var(--red);
+}
+.danger button.primary {
+  background-color: var(--red);
+}
+.danger button.primary:hover:enabled {
+  background-color: color-mix(in srgb, var(--red), var(--ink) 18%);
+}
+.confirmation .target {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--side);
+  font-size: 13px;
+  user-select: text;
+}
+section button.active {
+  color: var(--accent);
+  background: var(--selected);
+}
+.toggle.collapsed i {
+  transform: scaleX(-1);
+}
+input {
+  caret-color: var(--accent);
+}
+input::placeholder {
+  color: var(--muted);
+}
+input::selection,
+code::selection {
+  background: var(--selected);
+  color: var(--ink);
+}
+.endpoint,
+article footer span:last-child {
+  font-variant-numeric: tabular-nums;
+}
+article footer > :not(.endpoint) {
+  flex: none;
+}
+.pane:has(> .notice) {
+  display: flex;
+  flex-direction: column;
+}
+.pane:has(> .notice) .terminal-host {
+  position: relative;
+  inset: auto;
+  flex: 1;
+  min-height: 0;
+}
+.pane:not(.desktop):has(> .notice) .terminal-host {
+  margin: var(--term-y) var(--term-x) 0;
+}
+.pane:has(> .splash) {
+  background: var(--paper);
+}
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .tab button:last-child {
+    transition: none;
+  }
 }

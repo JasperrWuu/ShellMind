@@ -1,8 +1,10 @@
 fn main() {
     println!("cargo:rerun-if-changed=native/rdp.cpp");
+    println!("cargo:rerun-if-changed=native/window.cpp");
     cc::Build::new()
         .cpp(true)
         .file("native/rdp.cpp")
+        .file("native/window.cpp")
         .flag("/std:c++17")
         .flag("/EHsc")
         .compile("rdp_host");

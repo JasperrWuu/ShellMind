@@ -19,24 +19,28 @@ export function scrollbar(host: HTMLElement, x: Terminal) {
   const rail = document.createElement("div"),
     thumb = document.createElement("div");
   rail.className = "rail";
+  rail.hidden = true;
   rail.append(thumb);
   host.append(rail);
-  let offset = 0,
+  let height = 0,
+    offset = 0,
     frame = 0;
   function metrics() {
     const b = x.buffer.active;
-    return slider(rail.clientHeight, x.rows, b.baseY, b.viewportY);
+    return slider(height, x.rows, b.baseY, b.viewportY);
   }
   function paint() {
     frame = 0;
-    rail.hidden = !x.buffer.active.baseY;
+    if (!height) return;
+    const hidden = !x.buffer.active.baseY;
+    if (hidden !== rail.hidden) rail.hidden = hidden;
     if (rail.hidden) return;
     const { size, top } = metrics();
     thumb.style.height = size + "px";
     thumb.style.transform = "translateY(" + top + "px)";
   }
   function schedule() {
-    if (!frame) frame = requestAnimationFrame(paint);
+    if (height && !frame) frame = requestAnimationFrame(paint);
   }
   function move(e: PointerEvent) {
     if (!rail.hasPointerCapture(e.pointerId)) return;
@@ -64,14 +68,17 @@ export function scrollbar(host: HTMLElement, x: Terminal) {
         : Math.sign(e.deltaY) * Math.ceil(Math.abs(e.deltaY) / 35),
     );
   };
-  const observer = new ResizeObserver(schedule);
+  // Avoid layout reads on each parsed batch. Hidden tabs still parse output.
+  const observer = new ResizeObserver(([entry]) => {
+    height = entry.contentRect.height;
+    schedule();
+  });
   observer.observe(host);
   const events = [
     x.onScroll(schedule),
     x.onResize(schedule),
     x.onWriteParsed(schedule),
   ];
-  paint();
   return () => {
     cancelAnimationFrame(frame);
     observer.disconnect();

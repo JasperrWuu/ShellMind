@@ -5,7 +5,21 @@ use connections::*;
 use serde::{Deserialize, Serialize};
 use shellmind_core::config::{Config, SavedLogin, Store};
 use shellmind_core::{Event, Result, Sessions, Target};
-use tauri::{Manager, State, ipc::Channel};
+use tauri::{
+    Manager, State,
+    ipc::{Channel, InvokeResponseBody, IpcResponse},
+};
+
+unsafe extern "C" {
+    fn sm_window_corners(window: *mut std::ffi::c_void, fullscreen: bool) -> bool;
+}
+
+fn update_corners(window: &tauri::Window) {
+    if let (Ok(hwnd), Ok(fullscreen)) = (window.hwnd(), window.is_fullscreen()) {
+        // Resize events and setup run on the owning UI thread.
+        unsafe { sm_window_corners(hwnd.0, fullscreen) };
+    }
+}
 #[derive(Deserialize)]
 struct Address {
     session: u32,
@@ -21,52 +35,70 @@ impl From<Address> for Target {
 }
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-enum Frame {
+enum Control {
     Trust {
         algorithm: String,
         fingerprint: String,
     },
     Ready,
-    Data {
-        seq: u32,
-        bytes: Vec<u8>,
-    },
     End {
         error: Option<String>,
     },
 }
+
+// A single channel preserves order across binary output and JSON control events.
+// The first four bytes of a data frame are its little-endian ACK sequence number.
+fn frame(event: Event) -> tauri::Result<InvokeResponseBody> {
+    match event {
+        Event::Bytes(seq, bytes) => {
+            let mut data = Vec::with_capacity(4 + bytes.len());
+            data.extend_from_slice(&seq.to_le_bytes());
+            data.extend_from_slice(&bytes);
+            Ok(InvokeResponseBody::Raw(data))
+        }
+        Event::Trust(algorithm, fingerprint) => Control::Trust {
+            algorithm,
+            fingerprint,
+        }
+        .body(),
+        Event::Ready => Control::Ready.body(),
+        Event::End(error) => Control::End { error }.body(),
+    }
+}
+
+#[test]
+fn terminal_channel_preserves_sequence_and_arbitrary_bytes() {
+    let bytes: Vec<_> = (0..=255).cycle().take(32768).collect();
+    let InvokeResponseBody::Raw(raw) = frame(Event::Bytes(0x12345678, bytes.clone())).unwrap()
+    else {
+        panic!("terminal output must bypass JSON serialization");
+    };
+    assert_eq!(&raw[..4], &[0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(raw[4..], bytes);
+    assert!(
+        matches!(frame(Event::Ready), Ok(InvokeResponseBody::Json(s)) if s == r#"{"type":"ready"}"#)
+    );
+}
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-fn open(
-    state: State<Sessions>,
+async fn open(
+    state: State<'_, Sessions>,
     target: Address,
     size: (u16, u16),
     config: Config,
     secret: Option<String>,
     saved: Option<SavedLogin>,
-    store: State<Store>,
-    channel: Channel<Frame>,
+    store: State<'_, Store>,
+    channel: Channel,
 ) -> Result<()> {
-    let secret = store.login_secret(&config, secret, saved)?;
+    let secret = login_secret(&store, &config, secret, saved).await?;
     state.connect(
         target.into(),
         size,
         config,
         secret,
         store.inner().clone(),
-        move |e| {
-            channel
-                .send(match e {
-                    Event::Trust(algorithm, fingerprint) => Frame::Trust {
-                        algorithm,
-                        fingerprint,
-                    },
-                    Event::Ready => Frame::Ready,
-                    Event::Bytes(seq, bytes) => Frame::Data { seq, bytes },
-                    Event::End(error) => Frame::End { error },
-                })
-                .is_ok()
-        },
+        move |e| frame(e).and_then(|body| channel.send(body)).is_ok(),
     )
 }
 #[tauri::command]
@@ -96,7 +128,18 @@ fn answer(state: State<Sessions>, target: Address, accept: bool) -> Result<()> {
 fn main() {
     tauri::Builder::default()
         .manage(Sessions::default())
+        .on_window_event(|window, event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
+            ) {
+                update_corners(window);
+            }
+        })
         .setup(|app| {
+            if let Some(main) = app.get_webview_window("main") {
+                update_corners(&main.as_ref().window());
+            }
             let base = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&base)?;
             let store = Store(base.join("shellmind.db"));
@@ -116,6 +159,7 @@ fn main() {
             delete_profile,
             create_folder,
             ports,
+            local_fonts,
             choose_key,
             rdp::rdp_open,
             rdp::rdp_view,

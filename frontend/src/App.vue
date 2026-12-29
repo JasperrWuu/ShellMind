@@ -9,31 +9,46 @@ import {
   watch,
 } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { session, type Session } from "./terminal";
+import type { Session } from "./terminal";
+import ConnectionState from "./ConnectionState.vue";
+import RowList from "./RowList.vue";
 import Icon from "./Icon.vue";
 import logo from "../../ShellMind-MVP/03-Assets/ShellMind-Cat.svg";
 
-const win = getCurrentWindow();
-function attach(el: unknown, t: Session) {
-  if (el instanceof HTMLElement && !el.firstChild) el.append(t.host);
-}
 import Connect from "./Connect.vue";
+import Appearance from "./Appearance.vue";
+import { settingsKey } from "./appearance";
+import FolderPicker from "./FolderPicker.vue";
 import {
   protocols,
   address,
   defaults,
-  pathOf,
   treeRows,
+  type Row,
   sameLogin,
   type Kind,
   type Catalog,
   type Profile,
 } from "./connections";
 import { invoke } from "@tauri-apps/api/core";
-const catalog = ref<Catalog>({ profiles: [], folders: [] });
-const folder = ref(1),
+
+const win = getCurrentWindow();
+const protocolIcon = Object.fromEntries(
+  protocols.map(([icon, name]) => [name, icon]),
+);
+function attach(el: unknown, t: Session) {
+  if (el instanceof HTMLElement && !el.firstChild) el.append(t.host);
+}
+const catalog = shallowRef<Catalog>({ profiles: [], folders: [] });
+const rowKey = (row: Row) =>
+  row.folder ? "f" + row.folder[0] : row.profile.id;
+const profileKey = (p: Profile) => p.id;
+const library = ref<{ reset(): void }>();
+const found = ref<{ reset(): void; focus(i: number): void }>();
+const scope = ref(1),
+  folder = ref(1),
   expanded = ref(new Set<number>()),
-  rows = computed(() => treeRows(catalog.value, expanded.value)),
+  rows = computed(() => treeRows(catalog.value, expanded.value, scope.value)),
   creating = ref(false),
   creatingIn = ref(1),
   folderName = ref(""),
@@ -58,6 +73,11 @@ function focusFolder() {
     document.querySelector<HTMLInputElement>(".foldername")?.focus(),
   );
 }
+function filterFolder(id: number) {
+  scope.value = folder.value = id;
+  creating.value = false;
+  library.value?.reset();
+}
 function toggleFolder(id: number, parent: number) {
   if (expanded.value.delete(id)) {
     folder.value = parent;
@@ -78,7 +98,10 @@ async function createFolder(parent: number, name: string) {
   reveal(parent);
   return id;
 }
+const creatingBusy = ref(false);
 async function newFolder() {
+  if (creatingBusy.value) return;
+  creatingBusy.value = true;
   try {
     await createFolder(creatingIn.value, folderName.value);
     creating.value = false;
@@ -86,6 +109,8 @@ async function newFolder() {
     folderError.value = "";
   } catch (e) {
     folderError.value = String(e);
+  } finally {
+    creatingBusy.value = false;
   }
 }
 function connect(kind: Kind, p?: Profile, t?: Session, edit = false) {
@@ -113,6 +138,8 @@ function launch(p: Profile) {
 }
 async function submit(p: Profile, secret: string | null, save: boolean) {
   const t = reconnect.value;
+  const initial = form.value;
+  const factory = !editing.value && !t ? await import("./terminal") : null;
   if (save) {
     const previous = catalog.value.profiles.find((x) => x.id === p.id);
     if (
@@ -121,32 +148,32 @@ async function submit(p: Profile, secret: string | null, save: boolean) {
       JSON.stringify(previous) !== JSON.stringify(p)
     ) {
       p = await invoke<Profile>("save_profile", { profile: p, secret });
-      const index = catalog.value.profiles.findIndex(
-        (item) => item.id === p.id,
-      );
-      if (index < 0) catalog.value.profiles.push(p);
-      else catalog.value.profiles[index] = p;
+      const profiles = catalog.value.profiles.slice();
+      const index = profiles.findIndex((item) => item.id === p.id);
+      if (index < 0) profiles.push(p);
+      else profiles[index] = p;
+      catalog.value = { ...catalog.value, profiles };
       reveal(p.folder);
       secret = null;
     }
   }
-  if (!editing.value) {
-    if (t) {
-      select(t);
-      t.connect(secret, { ...p, config: { ...p.config } });
-    } else {
-      const existing = p.id && tabs.value.find((x) => x.profile.id === p.id);
-      if (existing) select(existing);
-      else {
-        const created = session({ ...p, config: { ...p.config } });
-        tabs.value = [...tabs.value, created];
-        select(created);
-        nextTick(() => created.connect(secret));
-      }
+  if (t) {
+    select(t);
+    t.connect(secret, { ...p, config: { ...p.config } });
+  } else if (factory) {
+    const existing = p.id && tabs.value.find((x) => x.profile.id === p.id);
+    if (existing) select(existing);
+    else {
+      const created = factory.session({ ...p, config: { ...p.config } });
+      tabs.value = [...tabs.value, created];
+      select(created);
+      nextTick(() => created.connect(secret));
     }
   }
-  form.value = undefined;
-  reconnect.value = undefined;
+  if (form.value === initial) {
+    form.value = undefined;
+    reconnect.value = undefined;
+  }
 }
 function retry(t: Session) {
   const p = catalog.value.profiles.find((item) => item.id === t.profile.id);
@@ -203,16 +230,30 @@ const side = ref(true),
   error = ref("");
 const dialog = ref<HTMLDialogElement>(),
   results = ref<HTMLElement>(),
+  popupMenu = ref<HTMLElement>(),
   mode = ref(""),
   menu = ref(""),
   pos = ref({ left: "", top: "" });
-const matches = computed(() =>
-  catalog.value.profiles.filter((p) =>
-    (p.name + " " + address(p.config))
-      .toLowerCase()
-      .includes(search.value.trim().toLowerCase()),
+const searchIndex = computed(() =>
+  catalog.value.profiles.map((p) =>
+    (p.name + " " + address(p.config)).toLowerCase(),
   ),
 );
+const matches = computed(() => {
+  const text = search.value.trim().toLowerCase();
+  if (!text) return catalog.value.profiles;
+  const keys = searchIndex.value;
+  return catalog.value.profiles.filter((_, i) => keys[i].includes(text));
+});
+watch(search, () => found.value?.reset());
+function describeProfile(p: Profile) {
+  const endpoint = address(p.config);
+  return !p.name
+    ? endpoint
+    : p.name === endpoint
+      ? p.name
+      : p.name + " · " + endpoint;
+}
 const live = (t: Session) =>
   ["已连接", "正在连接", "正在断开"].includes(t.state.status);
 function select(t?: Session) {
@@ -227,13 +268,28 @@ function select(t?: Session) {
 }
 function popup(e: MouseEvent, t?: Session) {
   chosen.value = t;
+  const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const keyboard = !e.clientX && !e.clientY;
   pos.value = {
-    left: Math.max(6, Math.min(innerWidth - 216, e.clientX)) + "px",
-    top: Math.max(6, Math.min(innerHeight - 210, e.clientY + 8)) + "px",
+    left:
+      Math.max(
+        6,
+        Math.min(innerWidth - 254, keyboard ? anchor.left : e.clientX),
+      ) + "px",
+    top:
+      Math.max(
+        6,
+        Math.min(
+          innerHeight - 196,
+          keyboard ? anchor.bottom + 4 : e.clientY + 8,
+        ),
+      ) + "px",
   };
   menu.value = t ? "tab" : "new";
   nextTick(() =>
-    document.querySelector<HTMLButtonElement>(".menu button:enabled")?.focus(),
+    popupMenu.value
+      ?.querySelector<HTMLButtonElement>("button:enabled")
+      ?.focus(),
   );
 }
 function show(action: string, t?: Session) {
@@ -268,6 +324,11 @@ function showError(e: unknown) {
   error.value = String(e);
 }
 const busy = ref(false);
+const settings = ref(false);
+function openSettings() {
+  menu.value = "";
+  settings.value = true;
+}
 watch(
   () => current.value?.state.challenge,
   async (pending) => {
@@ -281,16 +342,13 @@ watch(
   },
 );
 watch(
-  [tabs, current, mode, menu, form],
+  [tabs, current, mode, menu, form, settings],
   () => {
     for (const t of tabs.value)
       if (t.profile.config.kind === "RDP")
         t.rdp.cover(
-          t !== current.value ||
-            !!mode.value ||
-            (!!menu.value && menu.value !== "find") ||
-            !!form.value,
-          results.value ?? null,
+          t !== current.value || !!mode.value || !!form.value || settings.value,
+          (menu.value === "find" ? results.value : popupMenu.value) ?? null,
         );
   },
   { flush: "post" },
@@ -350,33 +408,48 @@ async function confirm() {
   }
 }
 function drag(e: PointerEvent) {
-  const move = (v: PointerEvent) =>
-    (width.value = Math.max(180, Math.min(innerWidth / 2, v.clientX)));
-  window.addEventListener("pointermove", move);
-  window.addEventListener(
-    "pointerup",
-    () => window.removeEventListener("pointermove", move),
-    { once: true },
-  );
+  if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId))
+    width.value = Math.max(180, Math.min(innerWidth / 2, e.clientX));
 }
-function leaveSearch(e: FocusEvent) {
+function leaveMenu(e: FocusEvent) {
+  // A menu losing focus must not dismiss the one replacing it.
+  const active =
+    menu.value === "find" ? results.value?.parentElement : popupMenu.value;
   if (
-    menu.value === "find" &&
-    !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)
+    active &&
+    active === e.currentTarget &&
+    !active.contains(e.relatedTarget as Node | null)
   )
     menu.value = "";
 }
+let unlisten: ReturnType<typeof win.onCloseRequested>;
 onMounted(() => {
   refresh().catch(showError);
-  win.onCloseRequested((e) => {
+  unlisten = win.onCloseRequested((e) => {
     e.preventDefault();
     void requestExit();
   });
   window.addEventListener("keydown", shortcut);
 });
-onUnmounted(() => window.removeEventListener("keydown", shortcut));
+onUnmounted(() => {
+  window.removeEventListener("keydown", shortcut);
+  clearTimeout(timer);
+  unlisten?.then((stop) => stop());
+});
 function shortcut(e: KeyboardEvent) {
-  if (mode.value || form.value) return;
+  if (
+    mode.value ||
+    form.value ||
+    settings.value ||
+    e.isComposing ||
+    e.defaultPrevented
+  )
+    return;
+  if (settingsKey(e)) {
+    e.preventDefault();
+    openSettings();
+    return;
+  }
   if (e.key === "F11" && current.value?.profile.config.kind === "RDP") {
     e.preventDefault();
     const c = current.value.profile.config;
@@ -394,15 +467,22 @@ function shortcut(e: KeyboardEvent) {
     document.querySelector<HTMLInputElement>(".search input")?.focus();
   }
   if (e.key === "Escape") {
-    menu.value = "";
+    if (menu.value) {
+      menu.value = "";
+      current.value?.focus();
+      return;
+    }
     if (current.value?.state.challenge)
       current.value.answer(current.value.state.challenge, false);
     else current.value?.focus();
   }
   if (menu.value && ["ArrowDown", "ArrowUp"].includes(e.key)) {
     e.preventDefault();
+    if (menu.value === "find")
+      return found.value?.focus(e.key === "ArrowDown" ? 0 : -1);
     const list = Array.from(
-      document.querySelectorAll<HTMLButtonElement>(".menu button:enabled"),
+      popupMenu.value?.querySelectorAll<HTMLButtonElement>("button:enabled") ??
+        [],
     );
     const i = list.indexOf(document.activeElement as HTMLButtonElement);
     list[
@@ -430,23 +510,40 @@ function shortcut(e: KeyboardEvent) {
   >
     <header data-tauri-drag-region>
       <img :src="logo" alt="" width="25" height="25" />ShellMind
-      <div class="search" @pointerdown.stop @focusout="leaveSearch">
+      <div class="search" @pointerdown.stop @focusout="leaveMenu">
         <Icon name="Search" /><input
           v-model="search"
           aria-label="搜索已保存的会话"
           @focus="menu = 'find'"
           @click="menu = 'find'"
-          @keydown.enter="matches[0] && launch(matches[0])"
+          @input="menu = 'find'"
+          @keydown.enter="
+            !$event.isComposing && matches[0] && launch(matches[0])
+          "
         />
         <div v-if="menu === 'find'" ref="results" class="menu results">
-          <button v-for="t in matches" :key="t.id" @click="launch(t)">
-            {{ t.name }} · {{ address(t.config) }}
-          </button>
-          <p v-if="!matches.length">没有匹配的会话</p>
+          <RowList
+            v-if="matches.length"
+            ref="found"
+            class="search-list"
+            :items="matches"
+            :row-key="profileKey"
+            v-slot="{ item: t }"
+          >
+            <button :title="describeProfile(t)" @click="launch(t)">
+              <Icon :name="protocolIcon[t.config.kind]" />
+              <span>{{ t.name }}</span>
+              <small v-if="t.name !== address(t.config)">{{
+                address(t.config)
+              }}</small>
+            </button>
+          </RowList>
+          <p v-else><Icon name="SearchX" />没有匹配的会话</p>
         </div>
       </div>
       <button
         class="toggle"
+        :class="{ collapsed: !side }"
         title="切换连接栏"
         :aria-expanded="side"
         @click="side = !side"
@@ -464,13 +561,14 @@ function shortcut(e: KeyboardEvent) {
     <main>
       <aside
         :inert="side ? undefined : true"
-        :style="{ '--sidebar-width': width + 'px' }"
+        :style="{ '--sidebar-width': 'min(' + width + 'px, 50vw)' }"
       >
         <div class="title">Connections</div>
         <section>
           <button
             v-for="[icon, name] in protocols"
             :key="name"
+            :class="{ active: form?.config.kind === name }"
             @click="connect(name)"
           >
             <Icon :name="icon" />{{ name }}
@@ -489,24 +587,25 @@ function shortcut(e: KeyboardEvent) {
             <Icon name="FolderPlus" />
           </button>
         </div>
-        <div class="library">
-          <form v-if="creating" @submit.prevent="newFolder">
-            <input
-              class="foldername"
-              placeholder="新建文件夹"
-              v-model="folderName"
-              @keydown.esc="creating = false"
-            />
-            <p role="alert">{{ folderError }}</p>
-          </form>
-          <template
-            v-for="{ folder: f, profile: p, depth } in rows"
-            :key="f ? 'f' + f[0] : p.id"
-          >
+        <RowList class="library" ref="library" :items="rows" :row-key="rowKey">
+          <template #header>
+            <form v-if="creating" @submit.prevent="newFolder">
+              <input
+                class="foldername"
+                placeholder="新建文件夹"
+                v-model="folderName"
+                :disabled="creatingBusy"
+                @keydown.esc.stop="creating = false"
+              />
+              <p role="alert">{{ folderError }}</p>
+            </form>
+            <p v-if="!rows.length && !creating">还没有保存的会话</p>
+          </template>
+          <template #default="{ item: { folder: f, profile: p, depth, path } }">
             <button
               v-if="f"
               class="folder"
-              :title="pathOf(catalog, f[0])"
+              :title="path"
               :style="{
                 paddingLeft: 8 + Math.min(depth * 16, width / 3) + 'px',
               }"
@@ -532,30 +631,44 @@ function shortcut(e: KeyboardEvent) {
               :style="{
                 paddingLeft: 21 + Math.min(depth * 16, width / 3) + 'px',
               }"
-              :title="p.name + ' · ' + address(p.config)"
+              :title="describeProfile(p)"
               @dblclick="launch(p)"
               @keydown.enter.prevent="launch(p)"
               @keydown.f2.prevent="connect(p.config.kind, p, undefined, true)"
               @keydown.delete.prevent="askDelete(p)"
               @contextmenu.prevent="profileMenu($event, p)"
             >
-              <span>{{ p.name }}</span><small v-if="width - depth * 16 > 200">{{
-                address(p.config)
-              }}</small>
+              <span>{{ p.name }}</span>
             </button>
           </template>
-          <p v-if="!rows.length && !creating">还没有保存的会话</p>
-        </div>
+        </RowList>
         <footer>
-          <button :title="pathOf(catalog, folder)" @click="folder = 1">
-            <Icon name="ChevronsUpDown" />{{
-              catalog.folders.find((f) => f[0] === folder)?.[2]
-            }}</button
-          ><button disabled title="帮助">
+          <FolderPicker
+            sidebar
+            :catalog="catalog"
+            :model-value="scope"
+            @update:model-value="filterFolder"
+          />
+          <button disabled title="帮助">
             <Icon name="CircleHelp" /></button
-          ><button disabled title="设置"><Icon name="Settings" /></button>
+          ><button
+            title="设置"
+            aria-label="设置"
+            aria-keyshortcuts="Control+,"
+            @click="openSettings"
+          >
+            <Icon name="Settings" />
+          </button>
         </footer>
-        <div class="grip" @pointerdown.prevent="drag" />
+        <div
+          class="grip"
+          @pointerdown.prevent="
+            ($event.currentTarget as HTMLElement).setPointerCapture(
+              $event.pointerId,
+            )
+          "
+          @pointermove="drag"
+        />
       </aside>
       <article>
         <nav>
@@ -611,70 +724,27 @@ function shortcut(e: KeyboardEvent) {
           class="pane"
           :class="{
             desktop: t.profile.config.kind === 'RDP',
-            connecting: t.state.status === '正在连接',
           }"
         >
           <div class="terminal-host" :ref="(el) => attach(el, t)" />
-          <div
-            v-if="t.state.challenge"
-            class="trust"
-            role="dialog"
-            aria-label="首次连接此主机"
-          >
-            <h2>首次连接此主机</h2>
-            <p>请通过可信渠道核对指纹，确认无误后再继续。</p>
-            <p>
-              {{ address(t.profile.config) }} ·
-              {{ t.state.challenge.algorithm }}
-            </p>
-            <code>{{ t.state.challenge.fingerprint }}</code>
-            <button @click="navigatorCopy(t.state.challenge.fingerprint)">
-              复制指纹
-            </button>
-            <div class="actions">
-              <button
-                class="cancel"
-                @click="t.answer(t.state.challenge, false)"
-              >
-                取消
-              </button>
-              <button
-                class="primary"
-                @click="t.answer(t.state.challenge, true)"
-              >
-                信任并连接
-              </button>
-            </div>
-          </div>
-          <div v-else-if="t.state.status === '正在连接'" class="notice">
-            正在连接 {{ address(t.profile.config) }}
-            <button @click="t.stop(false).catch(showError)">取消连接</button>
-          </div>
-          <div v-else-if="!live(t) || t.state.error" class="notice">
-            <small
-              v-if="
-                t.state.history && t.state.history !== address(t.profile.config)
-              "
-              >历史输出来自 {{ t.state.history }}</small
-            >
-            {{
-              t.state.error ||
-              (t.state.history
-                ? "已断开，保留 " + t.state.history + " 的输出"
-                : "已取消连接")
-            }}<button v-if="!live(t)" @click="retry(t)">重新连接</button
-            ><button v-if="!live(t)" @click="editConnection(t)">编辑连接</button
-            ><button v-else @click="t.state.error = ''">关闭</button>
-          </div>
+          <ConnectionState
+            :tab="t"
+            @copy="navigatorCopy"
+            @edit="editConnection(t)"
+            @retry="retry(t)"
+            @error="showError"
+          />
         </div>
         <footer>
           <template v-if="current"
             ><b :class="{ online: current.state.status === '已连接' }" />{{
               current.state.challenge ? "待验证" : current.state.status
             }}<span>{{ current.profile.config.kind }}</span
-            >{{ address(current.profile.config)
-            }}<em v-if="current.profile.config.kind === 'RDP'">远程桌面</em
-            ><template v-else
+            ><span class="endpoint" :title="address(current.profile.config)">{{
+              address(current.profile.config)
+            }}</span
+            ><em v-if="current.profile.config.kind === 'RDP'">远程桌面</em
+            ><template v-else-if="current.state.cols && current.state.rows"
               ><em>UTF-8</em
               ><span
                 >{{ current.state.cols }} × {{ current.state.rows }}</span
@@ -686,9 +756,11 @@ function shortcut(e: KeyboardEvent) {
     </main>
     <div
       v-if="['new', 'tab', 'profile'].includes(menu)"
-      class="menu"
+      ref="popupMenu"
+      class="menu context"
       :style="pos"
       @pointerdown.stop
+      @focusout="leaveMenu"
     >
       <template v-if="menu === 'new'"
         ><button
@@ -700,16 +772,23 @@ function shortcut(e: KeyboardEvent) {
         </button></template
       >
       <template v-else-if="menu === 'profile' && saved"
-        ><button @click="launch(saved)">连接</button
+        ><button @click="launch(saved)"><Icon name="Plug" />连接</button
         ><button @click="connect(saved.config.kind, saved, undefined, true)">
-          编辑、重命名或移动</button
-        ><button @click="copy(saved.config)">复制地址</button
-        ><button @click="askDelete(saved)">删除会话</button></template
+          <Icon name="SquarePen" />编辑、重命名或移动</button
+        ><button @click="copy(saved.config)">
+          <Icon name="Copy" />复制地址
+        </button>
+        <hr />
+        <button class="destructive" @click="askDelete(saved)">
+          <Icon name="Trash2" />删除会话
+        </button></template
       ><template v-else-if="chosen"
         ><button @click="popup($event)"><Icon name="Plus" />新建连接</button
         ><button @click="copy(chosen.profile.config)">
-          <Icon name="Copy" />复制地址</button
-        ><button :disabled="!live(chosen)" @click="show('disconnect', chosen)">
+          <Icon name="Copy" />复制地址
+        </button>
+        <hr />
+        <button :disabled="!live(chosen)" @click="show('disconnect', chosen)">
           <Icon name="Unplug" />断开连接</button
         ><button
           @click="
@@ -721,6 +800,13 @@ function shortcut(e: KeyboardEvent) {
         </button></template
       >
     </div>
+    <Appearance
+      v-if="settings"
+      @close="
+        settings = false;
+        current?.focus();
+      "
+    />
     <Connect
       v-if="form"
       :initial="form"
@@ -736,9 +822,23 @@ function shortcut(e: KeyboardEvent) {
       "
     />
     <div v-if="toast" role="status" class="toast">{{ toast }}</div>
-    <dialog ref="dialog" @cancel.prevent="!busy && dismiss()">
-      <h2>
-        <Icon name="CircleAlert" />{{
+    <dialog
+      ref="dialog"
+      class="confirmation"
+      :class="{ danger: mode !== 'error' }"
+      aria-labelledby="confirmation-title"
+      @cancel.prevent="!busy && dismiss()"
+    >
+      <h2 id="confirmation-title">
+        <Icon
+          :name="
+            mode === 'delete'
+              ? 'Trash2'
+              : mode === 'disconnect'
+                ? 'Unplug'
+                : 'CircleAlert'
+          "
+        />{{
           mode === "delete"
             ? "删除已保存的会话？"
             : mode === "exit"
@@ -752,8 +852,17 @@ function shortcut(e: KeyboardEvent) {
           <Icon name="X" />
         </button>
       </h2>
+      <p v-if="mode === 'delete' && saved" class="target">
+        {{ describeProfile(saved) }}
+      </p>
+      <p v-else-if="chosen && mode !== 'error'" class="target">
+        {{ describeProfile(chosen.profile) || chosen.label }}
+      </p>
       <p v-if="mode === 'delete'">
-        仅移除 {{ saved?.name }} 的保存记录，当前连接会保留。删除后无法撤销。
+        仅移除此会话的保存记录，当前连接会保留。删除后无法撤销。
+      </p>
+      <p v-else-if="mode === 'disconnect'">
+        将结束连接，保留会话配置和当前标签。
       </p>
       <p v-else-if="mode !== 'error'">
         将结束

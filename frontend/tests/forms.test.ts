@@ -43,13 +43,15 @@ it("keeps SSH secrets separate from the saved profile", async () => {
 it("resets secret when changing SSH authentication", async () => {
   const { w } = form("SSH");
   await w.get("input[data-secret]").setValue("test-only");
-  await w.get("select").setValue("key");
+  await w.get(".location").trigger("click");
+  await w.get('[data-value="key"]').trigger("click");
   expect(w.get("input[data-secret]").element.value).toBe("");
   expect(w.text()).toContain("私钥文件");
 });
 it("supports cmd", async () => {
   const { w, submit } = form("Terminal");
-  await w.get("select").setValue("cmd");
+  await w.get(".location").trigger("click");
+  await w.get('[data-value="cmd"]').trigger("click");
   await w.get("form").trigger("submit");
   expect(submit.mock.calls[0][0].config.shell).toBe("cmd");
 });
@@ -111,13 +113,13 @@ it("creates a folder under the chosen location and keeps the form open until sav
       createFolder,
     },
   });
-  await w.get(".location").trigger("click");
+  await w.get('[aria-label^="保存位置"]').trigger("click");
   const root = w.get("[aria-selected=true]");
   expect(root.text()).toBe("Sessions");
   await root.trigger("keydown", { key: "ArrowDown" });
   expect(document.activeElement?.textContent).toContain("Lab");
   await w.findAll("[role=option]")[1].trigger("click");
-  await w.get(".location").trigger("click");
+  await w.get('[aria-label^="保存位置"]').trigger("click");
   expect(w.get("[aria-selected=true]").text()).toBe("Lab");
   await w.get(".locations .add").trigger("click");
   await w.get(".create input").setValue("Office");
@@ -142,19 +144,91 @@ it("warns for plaintext Telnet", () => {
 it("supports full-screen RDP", async () => {
   const { w } = form("RDP");
   await w.get("input[type=checkbox]").setValue(true);
-  expect(w.get("select").element.disabled).toBe(true);
+  expect(w.get(".location").element.disabled).toBe(true);
   expect(w.get("input[data-secret]").element.type).toBe("text");
 });
-it("can refresh empty serial list", async () => {
-  vi.mocked(invoke).mockResolvedValueOnce([]).mockResolvedValueOnce(["COM9"]);
+it("offers COM1 through COM10 without a refresh button or attached devices", async () => {
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(["COM9", "COM14", "COM9", "COM12"]);
   const { w, submit } = form("Serial");
   await flushPromises();
-  expect(w.get("button.primary").element.disabled).toBe(true);
-  await w.get(".outline").trigger("click");
+  expect(w.text()).not.toContain("刷新");
+  const select = w.get(".location");
+  await select.trigger("click");
+  const common = Array.from({ length: 10 }, (_, i) => "COM" + (i + 1));
+  const options = () =>
+    w.findAll("[role=option]").map((option) => option.attributes("data-value"));
+  expect(options()).toEqual(common);
+  expect(select.text()).toBe("COM1");
+  expect(w.get("button.primary").element.disabled).toBe(false);
+  await w.get('[data-value="COM10"]').trigger("click");
+  await select.trigger("click");
   await flushPromises();
+  expect(options()).toEqual([...common, "COM12", "COM14"]);
+  expect(select.text()).toBe("COM10");
+  await w.get('[data-value="COM10"]').trigger("keydown", { key: "Escape" });
+  expect(w.find("[role=listbox]").exists()).toBe(false);
   await w.get("form").trigger("submit");
-  expect(submit.mock.calls[0][0].config.device).toBe("COM9");
+  expect(submit.mock.calls[0][0].config.device).toBe("COM10");
   expect(submit.mock.calls[0][0].config.baud).toBe(9600);
+});
+it("prefers detected ports and keeps a saved higher port when unplugged", async () => {
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(["COM13"])
+    .mockRejectedValueOnce("busy");
+  const { w } = form("Serial");
+  await flushPromises();
+  expect(w.get(".location").text()).toContain("COM13");
+  const initial = defaults("Serial", 1);
+  initial.id = 23;
+  if (initial.config.kind === "Serial") initial.config.device = "COM31";
+  const edit = mount(Connect, {
+    props: {
+      initial,
+      edit: true,
+      submit: vi.fn(),
+      createFolder: vi.fn(),
+      catalog: { profiles: [initial], folders: [[1, 0, "Sessions"]] },
+    },
+  });
+  await flushPromises();
+  expect(edit.get(".location").text()).toBe("COM31");
+  vi.mocked(invoke).mockResolvedValueOnce([]);
+  await edit.get(".location").trigger("click");
+  expect(edit.findAll("[role=option]")).toHaveLength(11);
+  edit.unmount();
+});
+it.each([
+  ["SSH", "192.0.2.3", "192.0.2.3:22"],
+  ["Telnet", "2001:db8::2", "[2001:db8::2]:23"],
+  ["RDP", "desktop.example", "desktop.example:3389"],
+] as const)(
+  "defaults a blank %s name to the live endpoint",
+  async (kind, host, expected) => {
+    const { w, submit } = form(kind);
+    await w.get("[autofocus]").setValue(host);
+    await w.get(".save input").setValue(true);
+    const field = w.get("input[maxlength]");
+    expect(field.attributes("placeholder")).toBe(expected);
+    await field.setValue("   ");
+    await w.get("form").trigger("submit");
+    expect(submit.mock.calls[0][0].name).toBe(expected);
+    w.unmount();
+  },
+);
+it("keeps numeric choices typed and all serial menus use the same selector", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce([]);
+  const { w, submit } = form("Serial");
+  await flushPromises();
+  expect(w.find("select").exists()).toBe(false);
+  expect(w.findAll(".location")).toHaveLength(5);
+  await w.get('[aria-label^="数据位"]').trigger("click");
+  await w.get('[data-value="7"]').trigger("click");
+  await w.get("form").trigger("submit");
+  expect(submit.mock.calls[0][0].config.bits).toBe(7);
+  w.unmount();
 });
 it.each(["SSH", "Telnet", "RDP"] as const)(
   "shows %s password only during entry",

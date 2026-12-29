@@ -40,6 +40,7 @@ struct DisplaySize {
 struct Desktop {
     HWND hwnd = nullptr;
     RECT cutout{};
+    int radius = 0;
     SIZE clipSize{};
     DisplaySize display;
     ComPtr<IUnknown> host;
@@ -129,18 +130,28 @@ extern "C" int sm_state(Desktop* d) {
     return status;
 }
 
-static HRESULT clipSearch(Desktop* d,int w,int h,const int* clip) {
+static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip) {
     RECT bounds{0,0,w,h}, cutout{};
+    int radius = 0;
     if (clip) {
-        RECT menu{clip[0],clip[1],clip[2],clip[3]};
-        IntersectRect(&cutout,&bounds,&menu);
+        // Round the original menu before subtracting it. The search menu
+        // starts above the desktop, where its top corners are already drawn.
+        RECT menu{clip[0],clip[1],clip[2],clip[3]}, overlap{};
+        if (menu.right == LONG_MAX || menu.bottom == LONG_MAX) return E_INVALIDARG;
+        if (IntersectRect(&overlap,&bounds,&menu)) {
+            cutout = menu;
+            radius = std::clamp(clip[4],0,128);
+        }
     }
-    if (EqualRect(&cutout,&d->cutout) &&
+    if (radius==d->radius && EqualRect(&cutout,&d->cutout) &&
         (IsRectEmpty(&cutout) || (d->clipSize.cx==w && d->clipSize.cy==h))) return S_OK;
     HRGN region = nullptr;
     if (!IsRectEmpty(&cutout)) {
         region = CreateRectRgnIndirect(&bounds);
-        HRGN hole = CreateRectRgnIndirect(&cutout);
+        HRGN hole = radius
+            ? CreateRoundRectRgn(cutout.left,cutout.top,cutout.right+1,cutout.bottom+1,
+                                 2*radius,2*radius)
+            : CreateRectRgnIndirect(&cutout);
         bool ok = region && hole && CombineRgn(region,region,hole,RGN_DIFF)!=ERROR;
         if (hole) DeleteObject(hole);
         if (!ok) {
@@ -154,6 +165,7 @@ static HRESULT clipSearch(Desktop* d,int w,int h,const int* clip) {
         return E_FAIL;
     }
     d->cutout = cutout;
+    d->radius = radius;
     d->clipSize = {w,h};
     return S_OK;
 }
@@ -166,7 +178,7 @@ extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = 
         if (shown) ShowWindow(host,SW_HIDE);
         return S_OK;
     }
-    CHECK(clipSearch(d,w,h,clip));
+    CHECK(clipMenu(d,w,h,clip));
     d->display.resize(w,h,GetTickCount64());
     // Polling also repairs z-order changes without repainting stable frames.
     RECT current{};
@@ -204,12 +216,19 @@ extern "C" HRESULT sm_probe(HWND parent){
         if (!GetWindowRect(parent,&frame) || !GetWindowRect(web,&view) || frame.top!=view.top)
             result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,640,480))) result=E_FAIL;
-        int menu[] = {30,-20,520,200};
+        int menu[] = {30,-20,520,200,9};
         if (FAILED(sm_rect(d,20,40,640,480,menu))) result=E_FAIL;
         HRGN hit = CreateRectRgn(0,0,0,0);
         if (GetWindowRgn(d->hwnd,hit)!=COMPLEXREGION || PtInRegion(hit,42,12) ||
+            PtInRegion(hit,30,0) || !PtInRegion(hit,30,199) || !PtInRegion(hit,519,199) ||
+            PtInRegion(hit,260,199) || !PtInRegion(hit,260,200) ||
             !PtInRegion(hit,42,220) || !(GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE))
             result=E_FAIL;
+        int addMenu[] = {424,6,634,180,14};
+        if (FAILED(sm_rect(d,20,40,640,480,addMenu)) ||
+            GetWindowRgn(d->hwnd,hit)==ERROR || !PtInRegion(hit,424,6) ||
+            PtInRegion(hit,500,80) || !PtInRegion(hit,260,199) ||
+            !(GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510,menu)) ||
             GetWindowRgn(d->hwnd,hit)==ERROR || !PtInRegion(hit,710,500)) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510)) || GetWindowRgn(d->hwnd,hit)!=ERROR)

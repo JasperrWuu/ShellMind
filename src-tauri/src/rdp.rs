@@ -24,10 +24,14 @@ unsafe extern "C" {
     fn sm_release(d: *mut c_void);
     #[cfg(test)]
     fn sm_probe(parent: *mut c_void) -> i32;
+    #[cfg(test)]
+    fn sm_probe_corners(parent: *mut c_void) -> bool;
 }
+// Left, top, exclusive right/bottom and corner radius, in host pixels.
+type MenuClip = [i32; 5];
 struct Desktop(*mut c_void);
 impl Desktop {
-    fn place(&self, [x, y, w, h]: [i32; 4], clip: Option<[i32; 4]>) -> Result<()> {
+    fn place(&self, [x, y, w, h]: [i32; 4], clip: Option<MenuClip>) -> Result<()> {
         let region = clip.as_ref().map_or(std::ptr::null(), |r| r.as_ptr());
         let code = unsafe { sm_rect(self.0, x, y, w, h, region) };
         if code < 0 {
@@ -82,10 +86,10 @@ pub async fn rdp_open(
     store: tauri::State<'_, Store>,
     size: (i32, i32),
     rect: [i32; 4],
-    clip: Option<[i32; 4]>,
+    clip: Option<MenuClip>,
 ) -> Result<()> {
     config.validate()?;
-    let secret = store.login_secret(&config, secret, saved)?;
+    let secret = crate::connections::login_secret(&store, &config, secret, saved).await?;
     let Config::RDP {
         host,
         user,
@@ -142,7 +146,7 @@ pub async fn rdp_view(
     window: WebviewWindow,
     target: Target,
     rect: [i32; 4],
-    clip: Option<[i32; 4]>,
+    clip: Option<MenuClip>,
 ) -> Result<i32> {
     ui(window, move |_| {
         DESKTOPS.with(|map| {
@@ -177,6 +181,8 @@ fn create_and_release_control() {
         .unwrap()
         .build()
         .unwrap();
+    crate::update_corners(&window.as_ref().window());
+    assert!(unsafe { sm_probe_corners(window.hwnd().unwrap().0) });
     assert_eq!(window.outer_size().unwrap(), window.inner_size().unwrap());
     check(unsafe { sm_probe(window.hwnd().unwrap().0) }).unwrap()
 }

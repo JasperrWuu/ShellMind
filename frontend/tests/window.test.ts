@@ -43,6 +43,114 @@ beforeAll(() => {
   };
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
+it("opens appearance from the gear or Ctrl+comma only and searches installed fonts", async () => {
+  const w = mount(App, { attachTo: document.body });
+  await flushPromises();
+  const key = (key: string, ctrlKey = true, shiftKey = false) =>
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        ctrlKey,
+        shiftKey,
+        cancelable: true,
+      }),
+    );
+  key("+");
+  key("=");
+  key("+", true, true);
+  key(",", false);
+  await flushPromises();
+  expect(w.find(".appearance").exists()).toBe(false);
+  vi.mocked(invoke).mockResolvedValueOnce(["Consolas", "本地字体"]);
+  expect(key(",")).toBe(false);
+  await flushPromises();
+  expect(invoke).toHaveBeenCalledWith("local_fonts");
+  await w.get('.appearance [aria-label^="字体，"]').trigger("click");
+  await w.get('[aria-label="搜索字体"]').setValue("本地");
+  expect(w.get('.appearance [role="option"]').text()).toBe("本地字体");
+  await w.get('[aria-label="关闭设置"]').trigger("click");
+  expect(w.find(".appearance").exists()).toBe(false);
+  vi.mocked(invoke).mockResolvedValueOnce(["Consolas"]);
+  await w.get('[aria-label="设置"]').trigger("click");
+  await w.get(".appearance .switch").trigger("click");
+  expect(w.get('[aria-label="闪烁周期"]').attributes("disabled")).toBeDefined();
+  await w.get(".appearance .reset").trigger("click");
+  await w.get(".appearance").trigger("cancel");
+  expect(w.find(".appearance").exists()).toBe(false);
+  w.unmount();
+});
+it("creates, edits, reopens and deletes a custom palette without changing the preset", async () => {
+  const w = mount(App, { attachTo: document.body });
+  await flushPromises();
+  async function open() {
+    vi.mocked(invoke).mockResolvedValueOnce(["Consolas"]);
+    await w.get('[aria-label="设置"]').trigger("click");
+    await flushPromises();
+  }
+  await open();
+  await w.get(".scheme-row .location").trigger("click");
+  await w.get(".scheme-row .add").trigger("click");
+  await w.get(".scheme-row .create input").setValue("实验室");
+  await w.get(".scheme-row .create button").trigger("click");
+  await flushPromises();
+  const alert = () => w.get<HTMLInputElement>('[aria-label="告警色值"]');
+  await alert().setValue("0066ee");
+  await w.get('[aria-label="关闭设置"]').trigger("click");
+  await open();
+  expect(w.get(".scheme-row .location").text()).toBe("实验室");
+  expect(alert().element.value).toBe("#0066EE");
+  await w.get(".scheme-row .remove").trigger("click");
+  expect(w.get(".scheme-row .remove").text()).toBe("确认删除");
+  await w.get(".scheme-row .remove").trigger("click");
+  expect(w.get(".scheme-row .location").text()).toBe("亮色");
+  expect(alert().element.value).toBe("#FF5555");
+  w.unmount();
+});
+it("bounds the DOM for a large library while reaching offscreen sessions by keyboard and search", async () => {
+  const profiles = Array.from({ length: 2000 }, (_, i) => ({
+    ...defaults("SSH", 1),
+    id: i + 1,
+    name: "FW" + (i + 1),
+    config: {
+      kind: "SSH",
+      host: "192.0.2." + i,
+      port: 22,
+      user: "operator",
+      key: null,
+    },
+  }));
+  vi.mocked(invoke).mockResolvedValueOnce({
+    folders: [[1, 0, "Sessions"]],
+    profiles,
+  });
+  const w = mount(App, { attachTo: document.body });
+  try {
+    await flushPromises();
+    expect(w.findAll(".library button").length).toBeLessThan(50);
+    await w.get(".library button").trigger("keydown", { key: "End" });
+    await flushPromises();
+    expect(document.activeElement?.textContent).toContain("FW2000");
+    const input = w.get<HTMLInputElement>(".search input");
+    input.element.focus();
+    await flushPromises();
+    expect(w.findAll(".results button").length).toBeLessThan(50);
+    await input.trigger("keydown", { key: "ArrowUp" });
+    await flushPromises();
+    expect(document.activeElement?.textContent).toContain("FW2000");
+    input.element.focus();
+    await input.setValue("192.0.2.1527");
+    expect(w.findAll(".results button")).toHaveLength(1);
+    expect(w.get(".results button").text()).toContain("FW1528");
+    await input.trigger("keydown", { key: "Enter", isComposing: true });
+    expect(w.find(".connect").exists()).toBe(false);
+    await input.trigger("keydown", { key: "Enter" });
+    expect(w.get<HTMLInputElement>(".connect input").element.value).toBe(
+      "192.0.2.1527",
+    );
+  } finally {
+    w.unmount();
+  }
+});
 it("shows new folders in their parent until explicitly opened", async () => {
   const w = mount(App);
   await flushPromises();
@@ -95,6 +203,47 @@ it("expands branches independently without hiding siblings or latching a profile
   expect(names()).toEqual(["PC3", "PC1"]);
   w.unmount();
 });
+it("filters the sidebar by folder without changing the tree or repeating addresses", async () => {
+  const profiles = [1, 2, 3].map((id) => ({
+    ...defaults("SSH", id),
+    name: "FW" + id,
+    id,
+  }));
+  vi.mocked(invoke).mockResolvedValueOnce({
+    folders: [
+      [1, 0, "Sessions"],
+      [2, 1, "Lab"],
+      [3, 2, "Switches"],
+      [4, 1, "Empty"],
+    ],
+    profiles,
+  });
+  const w = mount(App, { attachTo: document.body });
+  await flushPromises();
+  const names = () => w.findAll(".profile").map((b) => b.text());
+  const filter = async (id: number) => {
+    await w.get("aside footer .location").trigger("click");
+    await w.get('aside footer [data-value="' + id + '"]').trigger("click");
+  };
+  expect(names()).toEqual(["FW1"]);
+  await w.get(".folder").trigger("click");
+  expect(names()).toEqual(["FW2", "FW1"]);
+  expect(w.get("aside footer .location").text()).toBe("全部会话");
+  await filter(2);
+  expect(names()).toEqual(["FW2"]);
+  expect(w.get(".folder").text()).toBe("Switches");
+  await filter(3);
+  expect(names()).toEqual(["FW3"]);
+  await w.get("section button").trigger("click");
+  await w.get(".save input").setValue(true);
+  expect(w.get('.connect [aria-label^="保存位置"]').text()).toBe("Switches");
+  await w.get(".connect .cancel").trigger("click");
+  await filter(4);
+  expect(w.get(".library").text()).toContain("还没有保存的会话");
+  await filter(1);
+  expect(names()).toEqual(["FW2", "FW1"]);
+  w.unmount();
+});
 it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P", async () => {
   const profile = {
     ...defaults("RDP", 1),
@@ -119,6 +268,19 @@ it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P"
   await flushPromises();
   expect(cover).toHaveBeenLastCalledWith(false, w.get(".results").element);
   await w.get(".search input").trigger("focusout");
+  expect(cover).toHaveBeenLastCalledWith(false, null);
+  cover.mockClear();
+  await w.get('nav [title="新建连接"]').trigger("click");
+  await flushPromises();
+  expect(cover).toHaveBeenLastCalledWith(false, w.get(".menu").element);
+  expect(cover.mock.calls.every(([hidden]) => !hidden)).toBe(true);
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "p", ctrlKey: true }),
+  );
+  await flushPromises();
+  expect(cover).toHaveBeenLastCalledWith(false, w.get(".results").element);
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  await flushPromises();
   expect(cover).toHaveBeenLastCalledWith(false, null);
   w.unmount();
 });
@@ -218,11 +380,13 @@ it("hides native desktop during dialogs and closes it with its attempt", async (
     expect.objectContaining({ rect: [258, 78, 1182, 732] }),
   );
   d.cover(true);
+  await flushPromises();
   expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
     target: [7, 2],
     rect: [0, 0, 0, 0],
   });
   d.cover(false);
+  await flushPromises();
   expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
     target: [7, 2],
     rect: [258, 78, 1182, 732],

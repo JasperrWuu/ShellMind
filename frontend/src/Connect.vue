@@ -3,11 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { ref, computed, onMounted } from "vue";
 import {
   sameLogin,
+  address,
   protocols,
   type Profile,
   type Catalog,
 } from "./connections";
 import Icon from "./Icon.vue";
+import SelectMenu from "./SelectMenu.vue";
 import FolderPicker from "./FolderPicker.vue";
 const props = defineProps<{
   initial: Profile;
@@ -18,10 +20,14 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ cancel: [] }>();
 const modal = ref<HTMLDialogElement>();
-const p = ref<Profile>(
-  structuredClone(JSON.parse(JSON.stringify(props.initial))),
-);
+const p = ref<Profile>({
+  ...props.initial,
+  config: { ...props.initial.config },
+});
 const c = computed(() => p.value.config);
+const defaultName = computed(() =>
+  "host" in c.value && !c.value.host ? "" : address(c.value),
+);
 const save = ref(!!p.value.id);
 const clearSaved = ref(false);
 const stored = computed(
@@ -31,28 +37,49 @@ const keep = computed(() => stored.value && !clearSaved.value);
 const placeholder = computed(() => (keep.value ? "已保存，输入可替换" : ""));
 const secret = ref(""),
   error = ref(""),
-  busy = ref(false),
-  ports = ref<string[]>([]);
-async function refresh() {
-  if (c.value.kind !== "Serial") return;
+  busy = ref(false);
+const commonPorts = Array.from({ length: 10 }, (_, i) => "COM" + (i + 1));
+const detected = ref<string[]>([]);
+const ports = computed(() => {
+  const names = new Set([...commonPorts, ...detected.value]);
+  if (c.value.kind === "Serial" && c.value.device) names.add(c.value.device);
+  return [...names]
+    .sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)))
+    .map((value) => ({
+      value,
+      label: detected.value.includes(value) ? value + "（已检测到）" : value,
+    }));
+});
+let detecting = false;
+async function detectPorts() {
+  const config = c.value;
+  if (config.kind !== "Serial" || detecting) return;
+  detecting = true;
   try {
-    ports.value = await invoke<string[]>("ports");
-    if (!c.value.device && !p.value.id) c.value.device = ports.value[0] || "";
-    error.value =
-      c.value.device && !ports.value.includes(c.value.device)
-        ? c.value.device + " 不可用，请刷新或重新选择"
-        : "";
-  } catch (e) {
-    error.value = String(e);
+    const names = await invoke<string[]>("ports");
+    detected.value = names
+      .map((name) => name.toUpperCase())
+      .filter((name) => /^COM[1-9]\d*$/.test(name));
+  } catch {
+    // Enumeration is best-effort. Opening the chosen port is authoritative.
+    detected.value = [];
+  } finally {
+    if (!config.device) config.device = detected.value[0] ?? commonPorts[0];
+    detecting = false;
   }
 }
 onMounted(() => {
   modal.value?.showModal();
-  refresh();
+  detectPorts();
 });
 async function choose() {
-  const key = await invoke<string | null>("choose_key");
-  if (key && c.value.kind === "SSH") c.value.key = key;
+  try {
+    const key = await invoke<string | null>("choose_key");
+    if (key && c.value.kind === "SSH" && c.value.key !== null)
+      c.value.key = key;
+  } catch (e) {
+    error.value = String(e);
+  }
 }
 function cancel() {
   if (!busy.value) {
@@ -65,10 +92,10 @@ async function submit() {
   busy.value = true;
   error.value = "";
   try {
+    if (c.value.kind === "Serial" && !c.value.device) throw "请选择串口";
     if (c.value.kind === "SSH" && c.value.key === "") throw "请选择私钥文件";
-    if (save.value && !p.value.name.trim()) throw "请输入会话名称";
-    const profile = JSON.parse(JSON.stringify(p.value)) as Profile;
-    if (!save.value) profile.name = "";
+    const profile = { ...p.value, config: { ...c.value } };
+    profile.name = save.value ? profile.name.trim() || defaultName.value : "";
     const value = secret.value || (clearSaved.value ? "" : null);
     await props.submit(profile, value, save.value);
     secret.value = "";
@@ -94,26 +121,30 @@ async function submit() {
         </button>
       </h2>
       <template v-if="c.kind === 'Terminal'">
-        <label
-          >终端程序<select v-model="c.shell">
-            <option>PowerShell</option>
-            <option value="cmd">命令提示符 (cmd)</option>
-          </select></label
-        >
+        <SelectMenu
+          label="终端程序"
+          v-model="c.shell"
+          :options="[
+            {
+              value: 'PowerShell',
+              label: 'PowerShell',
+              icon: 'SquareTerminal',
+            },
+            { value: 'cmd', label: '命令提示符 (cmd)', icon: 'SquareTerminal' },
+          ]"
+        />
         <label
           >起始目录<input v-model.trim="c.cwd" placeholder="用户主目录"
         /></label>
       </template>
       <template v-else-if="c.kind === 'Serial'">
         <div class="fields">
-          <label
-            >串口<select v-model="c.device" required>
-              <option v-if="!ports.length" value="">未检测到串口</option>
-              <option v-for="dev in ports" :key="dev">{{ dev }}</option>
-            </select></label
-          ><button type="button" class="outline" @click="refresh">
-            <Icon name="RefreshCw" />刷新
-          </button>
+          <SelectMenu
+            label="串口"
+            v-model="c.device"
+            :options="ports"
+            @open="detectPorts"
+          />
           <label
             >波特率<input
               type="number"
@@ -122,31 +153,26 @@ async function submit() {
               max="4294967295"
               required
           /></label>
-          <label
-            >数据位<select v-model="c.bits">
-              <option v-for="n in [5, 6, 7, 8]" :value="n">{{ n }}</option>
-            </select></label
-          >
-          <label
-            >停止位<select v-model="c.stops">
-              <option :value="1">1</option>
-              <option :value="2">2</option>
-            </select></label
-          >
-          <label
-            >校验位<select v-model="c.parity">
-              <option value="None">无</option>
-              <option value="Odd">奇</option>
-              <option value="Even">偶</option>
-            </select></label
-          >
-          <label
-            >流控制<select v-model="c.flow">
-              <option value="None">无</option>
-              <option value="Software">软件</option>
-              <option value="Hardware">硬件</option>
-            </select></label
-          >
+          <SelectMenu label="数据位" v-model="c.bits" :options="[5, 6, 7, 8]" />
+          <SelectMenu label="停止位" v-model="c.stops" :options="[1, 2]" />
+          <SelectMenu
+            label="校验位"
+            v-model="c.parity"
+            :options="[
+              { value: 'None', label: '无' },
+              { value: 'Odd', label: '奇' },
+              { value: 'Even', label: '偶' },
+            ]"
+          />
+          <SelectMenu
+            label="流控制"
+            v-model="c.flow"
+            :options="[
+              { value: 'None', label: '无' },
+              { value: 'Software', label: '软件' },
+              { value: 'Hardware', label: '硬件' },
+            ]"
+          />
         </div>
       </template>
       <template v-else>
@@ -197,23 +223,18 @@ async function submit() {
                 required
                 autocomplete="off"
             /></label>
-            <label
-              >身份验证<Icon
-                :name="c.key === null ? 'KeyRound' : 'FileKey'"
-              /><select
-                :value="c.key === null ? 'password' : 'key'"
-                @change="
-                  c.key =
-                    ($event.target as HTMLSelectElement).value === 'key'
-                      ? ''
-                      : null;
-                  secret = '';
-                "
-              >
-                <option value="password">密码</option>
-                <option value="key">私钥</option>
-              </select></label
-            >
+            <SelectMenu
+              label="身份验证"
+              :options="[
+                { value: 'password', label: '密码', icon: 'KeyRound' },
+                { value: 'key', label: '私钥', icon: 'FileKey' },
+              ]"
+              :model-value="c.key === null ? 'password' : 'key'"
+              @update:model-value="
+                c.key = $event === 'key' ? '' : null;
+                secret = '';
+              "
+            />
           </div>
           <label v-if="c.key !== null"
             >私钥文件<button class="outline file" type="button" @click="choose">
@@ -238,21 +259,18 @@ async function submit() {
               >用户名<Icon name="UserRound" /><input
                 v-model.trim="c.user"
                 required /></label
-            ><label
-              >分辨率<select v-model="c.resolution" :disabled="c.fullscreen">
-                <option value="auto">跟随窗口</option>
-                <option
-                  v-for="x in [
-                    '1280x720',
-                    '1600x900',
-                    '1920x1080',
-                    '2560x1440',
-                  ]"
-                >
-                  {{ x }}
-                </option>
-              </select></label
-            >
+            ><SelectMenu
+              label="分辨率"
+              v-model="c.resolution"
+              :options="[
+                { value: 'auto', label: '跟随窗口' },
+                '1280x720',
+                '1600x900',
+                '1920x1080',
+                '2560x1440',
+              ]"
+              :disabled="c.fullscreen"
+            />
           </div>
           <label class="check"
             ><input type="checkbox" v-model="c.fullscreen" />全屏</label
@@ -281,7 +299,10 @@ async function submit() {
       >
       <div class="fields" v-if="save">
         <label
-          >会话名称<input v-model="p.name" required maxlength="100" /></label
+          >会话名称<input
+            v-model="p.name"
+            :placeholder="defaultName || '留空使用地址和端口'"
+            maxlength="100" /></label
         ><FolderPicker
           v-model="p.folder"
           :catalog="catalog"
@@ -305,12 +326,7 @@ async function submit() {
           @click="cancel"
         >
           取消</button
-        ><button
-          class="primary"
-          :disabled="
-            busy || (c.kind === 'Serial' && !edit && !ports.includes(c.device))
-          "
-        >
+        ><button class="primary" :disabled="busy">
           {{ edit ? "保存" : c.kind === "Terminal" ? "打开" : "连接" }}
         </button>
       </div>
@@ -323,7 +339,7 @@ async function submit() {
   grid-template-columns: 1fr 1fr;
   gap: 16px;
   align-items: end;
-  margin: 18px 0;
+  margin: 17px 0;
 }
 .fields label {
   min-width: 0;
@@ -334,18 +350,23 @@ async function submit() {
 }
 .check {
   display: flex;
-  gap: 9px;
+  font-size: 14px;
+  font-weight: 400;
+  gap: 8px;
   align-items: center;
 }
 .check input {
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: var(--accent);
+  appearance: none;
+  border-radius: 3px;
+  padding: 0;
 }
 .save {
   border-top: 1px solid var(--line);
   padding-top: 16px;
+  margin-block: 23px 21px;
 }
 .outline {
   border: 1px solid var(--border);
@@ -381,13 +402,13 @@ small,
 
 label {
   position: relative;
+  margin-block: 17px;
   font:
     500 13px/18px "Segoe UI Variable",
     "Microsoft YaHei UI",
     sans-serif;
 }
-label input,
-label select {
+label input {
   font-size: 14px;
   font-weight: 400;
   margin-top: 7px;
@@ -404,26 +425,8 @@ label > i :deep(svg) {
   width: 16px;
   height: 16px;
 }
-label > i + input,
-label > i + select {
+label > i + input {
   padding-left: 34px;
-}
-select {
-  appearance: none;
-  background: url("../../ShellMind-MVP/03-Assets/Icons/ChevronDown.svg") right
-    10px center/16px no-repeat;
-  padding-right: 30px;
-  text-overflow: ellipsis;
-}
-.check {
-  font-size: 14px;
-  font-weight: 400;
-  gap: 8px;
-}
-.check input {
-  appearance: none;
-  border-radius: 3px;
-  padding: 0;
 }
 .check input:checked {
   background: var(--accent);
@@ -442,22 +445,43 @@ h2 {
   margin-bottom: 27px;
   gap: 11px;
 }
-.fields,
-label {
-  margin-block: 17px;
-}
-.save {
-  margin-top: 23px;
-  margin-bottom: 21px;
-}
 .actions {
   margin-top: 31px;
   padding-top: 21px;
+  position: sticky;
+  bottom: -23px;
+  background: var(--white);
+  padding-bottom: 23px;
+  margin-bottom: -23px;
 }
 .actions .primary {
   min-width: 82px;
 }
-small {
-  font-size: 13px;
+.connect {
+  scroll-padding-block: 16px 86px;
+}
+@media (max-height: 590px) {
+  .fields {
+    row-gap: 10px;
+  }
+  .connect {
+    padding-block: 17px;
+  }
+  .fields,
+  label {
+    margin-block: 10px;
+  }
+  h2 {
+    margin-bottom: 15px;
+  }
+  .save {
+    margin-block: 14px;
+    padding-top: 12px;
+  }
+  .actions {
+    bottom: -17px;
+    margin-block: 16px -17px;
+    padding-block: 14px 17px;
+  }
 }
 </style>

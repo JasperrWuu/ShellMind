@@ -69,13 +69,13 @@ export function defaults(kind: Kind, folder: number): Profile {
   return { id: 0, version: 0, name: "", folder, config: configs[kind] };
 }
 type Folder = Catalog["folders"][number];
-type Row =
-  | { depth: number; folder: Folder; profile?: never }
-  | { depth: number; profile: Profile; folder?: never };
+export type Row =
+  | { depth: number; folder: Folder; path: string; profile?: never }
+  | { depth: number; profile: Profile; folder?: never; path?: never };
 
 // The picker shows all folders. The sidebar starts below Sessions and
 // includes profiles only in expanded branches.
-export function treeRows(c: Catalog, expanded?: Set<number>) {
+export function treeRows(c: Catalog, expanded?: Set<number>, root = 1) {
   const folders = new Map<number, Folder[]>();
   const profiles = new Map<number, Profile[]>();
   for (const f of c.folders) {
@@ -88,15 +88,17 @@ export function treeRows(c: Catalog, expanded?: Set<number>) {
       profiles.get(p.folder)!.push(p);
     }
   const rows: Row[] = [];
-  function visit(parent: number, depth: number) {
+  function visit(parent: number, depth: number, prefix: string) {
     for (const folder of folders.get(parent) ?? []) {
-      rows.push({ depth, folder });
-      if (!expanded || expanded.has(folder[0])) visit(folder[0], depth + 1);
+      const path = prefix ? prefix + " / " + folder[2] : folder[2];
+      rows.push({ depth, folder, path });
+      if (!expanded || expanded.has(folder[0]))
+        visit(folder[0], depth + 1, path);
     }
     for (const profile of profiles.get(parent) ?? [])
       rows.push({ depth, profile });
   }
-  visit(expanded ? 1 : 0, 0);
+  visit(expanded ? root : 0, 0, expanded ? pathOf(c, root) : "");
   return rows;
 }
 
@@ -111,7 +113,7 @@ export function sameLogin(a: Config, b: Config) {
     (a.kind !== "SSH" || (b.kind === "SSH" && a.key === b.key))
   );
 }
-export function pathOf(c: Catalog, id: number): string {
+function pathOf(c: Catalog, id: number): string {
   const names: string[] = [];
   for (let i = 0; id && i < c.folders.length; i++) {
     const f = c.folders.find((x) => x[0] === id);

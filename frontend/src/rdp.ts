@@ -2,41 +2,38 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type { Config } from "./connections";
 
-// Native child windows sit above WebView2. Leave a hole for search results
+// Native child windows sit above WebView2. Leave a hole for floating menus
 // while the rest of the remote desktop remains visible at its original size.
 export function desktop(host: HTMLElement, id: number) {
   let target: [number, number] | undefined;
   let overlay: HTMLElement | null = null;
   let observer: ResizeObserver | undefined;
   let covered = false,
-    last = "",
-    timer = 0,
-    checking = false;
-  function placement(r = host.getBoundingClientRect()) {
-    if (covered || !r.width || !r.height) return { rect: [0, 0, 0, 0] };
+    timer = 0;
+  let refresh: ((poll?: boolean) => void) | undefined;
+  function placement(bounds?: DOMRect) {
+    const r = covered ? null : (bounds ?? host.getBoundingClientRect());
+    if (!r?.width || !r.height) return { rect: [0, 0, 0, 0] };
     const rect = [r.left, r.top, r.width, r.height].map((v) =>
       Math.round(v * devicePixelRatio),
     );
-    const menu = overlay?.getBoundingClientRect();
-    if (!menu?.width || !menu.height) return { rect };
+    if (!overlay) return { rect };
+    const menu = overlay.getBoundingClientRect();
+    if (!menu.width || !menu.height) return { rect };
+    const radius =
+      parseFloat(getComputedStyle(overlay).borderBottomLeftRadius) || 0;
     // The native region uses exclusive right/bottom coordinates, in host pixels.
     const clip = [
       Math.floor(menu.left * devicePixelRatio) - rect[0],
       Math.floor(menu.top * devicePixelRatio) - rect[1],
       Math.ceil(menu.right * devicePixelRatio) - rect[0],
       Math.ceil(menu.bottom * devicePixelRatio) - rect[1],
+      Math.round(radius * devicePixelRatio),
     ];
     return { rect, clip };
   }
   function update() {
-    if (!target) return;
-    const view = placement();
-    const key = JSON.stringify(view);
-    if (last === key) return;
-    last = key;
-    void invoke("rdp_view", { target, ...view }).catch(() => {
-      last = "";
-    });
+    refresh?.();
   }
   async function close() {
     const old = target;
@@ -44,8 +41,8 @@ export function desktop(host: HTMLElement, id: number) {
     observer?.disconnect();
     observer = undefined;
     overlay = null;
-    clearInterval(timer);
-    last = "";
+    clearTimeout(timer);
+    refresh = undefined;
     if (old) await invoke("rdp_close", { target: old });
   }
   async function start(
@@ -57,40 +54,60 @@ export function desktop(host: HTMLElement, id: number) {
   ) {
     const dest: [number, number] = [id, attempt];
 
-    const b = host.getBoundingClientRect();
+    const b = host.getBoundingClientRect(),
+      initial = placement(b);
     await invoke("rdp_open", {
       target: dest,
       config: { ...c, resolution: c.fullscreen ? "auto" : c.resolution },
       secret,
       saved,
-      ...placement(b),
+      ...initial,
       size: [
         Math.round(b.width * devicePixelRatio),
         Math.round(b.height * devicePixelRatio),
       ],
     });
     target = dest;
-    update();
     const started = performance.now();
-    let online = false;
-    timer = window.setInterval(async () => {
-      if (checking || target !== dest) return;
+    let online = false,
+      checking = false,
+      dirty = false,
+      last = JSON.stringify(initial);
+    const schedule = () => {
+      timer = window.setTimeout(
+        () => sync(true),
+        online && covered ? 2000 : 400,
+      );
+    };
+    // Do not let an older poll overwrite a newer resize or tab visibility.
+    // While the UI thread is busy, keep only the latest requested geometry.
+    async function sync(poll = false) {
+      if (target !== dest) return;
+      if (checking) {
+        dirty = true;
+        return;
+      }
+      const view = placement();
+      const key = JSON.stringify(view);
+      if (!poll && last === key) return;
+      last = key;
+      clearTimeout(timer);
       checking = true;
       try {
         const value = await invoke<number>("rdp_view", {
           target: dest,
-          ...placement(),
+          ...view,
         });
         if (target !== dest) return;
         if (value === 1) {
+          if (!online) status(value);
           online = true;
-          status(value);
         } else if (
           value < 0 ||
           (value === 0 && (online || performance.now() - started > 1800)) ||
           (!online && performance.now() - started > 60000)
         ) {
-          await close();
+          await close().catch(() => {});
           status(
             0,
             online
@@ -105,16 +122,26 @@ export function desktop(host: HTMLElement, id: number) {
         }
       } finally {
         checking = false;
+        if (target === dest) {
+          schedule();
+          if (dirty) {
+            dirty = false;
+            update();
+          }
+        }
       }
-    }, 400);
+    }
+    refresh = sync;
+    schedule();
+    update();
   }
   return {
     start,
     close,
     update,
-    cover(value: boolean, results: HTMLElement | null = null) {
+    cover(value: boolean, menu: HTMLElement | null = null) {
       covered = value;
-      const next = covered ? null : results;
+      const next = covered ? null : menu;
       if (next !== overlay) {
         observer?.disconnect();
         overlay = next;
