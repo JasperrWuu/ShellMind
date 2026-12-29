@@ -2,16 +2,10 @@ import { scrollbar } from "./scrollbar";
 import { desktop } from "./rdp";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
+import { SearchAddon } from "@xterm/addon-search";
 import { FitAddon } from "@xterm/addon-fit";
 import { computed, reactive, nextTick, watchEffect } from "vue";
-import {
-  dark,
-  fontFamily,
-  fontHeight,
-  prefs,
-  scheme,
-  settingsKey,
-} from "./appearance";
+import { dark, fontFamily, fontHeight, prefs, scheme } from "./appearance";
 import { highlightTerminal } from "./highlight";
 
 import { address, type Profile } from "./connections";
@@ -58,7 +52,12 @@ const powershellTheme = computed(() => {
   };
 });
 
-export function session(initial: Profile) {
+type InputBridge = {
+  active: (id: number) => boolean;
+  mirror: (id: number, data: string, backspace?: boolean) => void;
+  failed: (id: number) => void;
+};
+export function session(initial: Profile, bridge?: InputBridge) {
   const id = ++counter;
   const profile = reactive(initial);
   const label = () =>
@@ -75,6 +74,10 @@ export function session(initial: Profile) {
   });
   const host = document.createElement("div");
   host.className = "screen";
+  let search: SearchAddon | undefined;
+  let writeInput:
+    | ((bytes: Uint8Array, valid?: () => boolean) => Promise<boolean>)
+    | undefined;
   let term: Terminal | undefined, fit: FitAddon | undefined;
   let attempt = 0,
     opening = Promise.resolve(),
@@ -83,6 +86,7 @@ export function session(initial: Profile) {
   const target = () => ({ session: id, attempt });
   function report(err: unknown) {
     state.error = String(err);
+    bridge?.failed(id);
   }
   function ended(error?: string) {
     // Native cleanup can time out before the worker's final frame arrives.
@@ -155,6 +159,7 @@ export function session(initial: Profile) {
           if (term === x) layout();
         });
     });
+    search = undefined;
     term = x;
     fit = new FitAddon();
     x.loadAddon(fit);
@@ -173,32 +178,48 @@ export function session(initial: Profile) {
     let seq = 0,
       pending = 0,
       inputChain = Promise.resolve();
-    function send(bytes: Uint8Array) {
-      if (!online()) return;
+    function send(bytes: Uint8Array, valid?: () => boolean) {
+      if (!online()) return Promise.resolve(false);
       if (bytes.length > 32768 || pending >= 32) {
         report("输入过长或终端繁忙，本次输入未发送");
-        return;
+        return Promise.resolve(false);
       }
       pending++;
+      let ok = false;
       inputChain = inputChain
         .then(async () => {
-          if (!online()) return;
+          if (!online() || valid?.() === false) return;
           await invoke("input", {
             target: dest,
             seq: seq + 1,
             bytes: Array.from(bytes),
           });
           seq++;
+          ok = true;
         })
         .catch((e) => {
           if (online()) report(e);
         })
         .finally(() => pending--);
+      return inputChain.then(() => ok);
     }
-    x.onData((data) => send(encoder.encode(data)));
+    writeInput = send;
+    // Only keyboard events and committed text may be mirrored. Device replies,
+    // focus reporting and mouse protocols also arrive on xterm's onData.
+    let key: string | undefined;
+    x.onKey?.((event) => {
+      key = event.key;
+    });
+    x.onData((data) => {
+      const human = key === data || !/[\x00-\x1f\x7f-\x9f]/.test(data);
+      key = undefined;
+      if (!online()) return;
+      void send(encoder.encode(data));
+      if (human && host.contains(document.activeElement))
+        bridge?.mirror(id, data);
+    });
     x.onBinary((data) => send(Uint8Array.from(data, (ch) => ch.charCodeAt(0))));
     x.attachCustomKeyEventHandler((e) => {
-      if (settingsKey(e)) return false;
       if (
         e.key === "Backspace" &&
         !e.isComposing &&
@@ -209,13 +230,16 @@ export function session(initial: Profile) {
         if (e.type === "keydown") {
           e.preventDefault();
           const del = ["SSH", "Terminal"].includes(profile.config.kind);
-          send(Uint8Array.of(del !== e.shiftKey ? 127 : 8));
+          void send(Uint8Array.of(del !== e.shiftKey ? 127 : 8));
+          bridge?.mirror(id, "", e.shiftKey);
         }
         return false;
       }
       if (
         e.type === "keydown" &&
         e.ctrlKey &&
+        !e.shiftKey &&
+        !e.altKey &&
         e.key.toLowerCase() === "c" &&
         x.hasSelection()
       ) {
@@ -223,7 +247,7 @@ export function session(initial: Profile) {
         x.clearSelection();
         return false;
       }
-      return !(e.ctrlKey && e.key.toLowerCase() === "p");
+      return true;
     });
     x.open(host);
     const removeRail = scrollbar(host, x);
@@ -235,7 +259,12 @@ export function session(initial: Profile) {
     };
     state.cols = state.rows = 0;
     layout();
-    if (host.clientWidth && !document.querySelector("dialog[open]")) x.focus();
+    if (
+      host.clientWidth &&
+      (!bridge || bridge.active(id)) &&
+      !document.querySelector("dialog[open]")
+    )
+      x.focus();
     return (frame: ArrayBuffer) => {
       if (!online()) return;
       if (frame.byteLength < 4) return report("终端输出帧不完整");
@@ -355,6 +384,30 @@ export function session(initial: Profile) {
     state,
     host,
     attempt: () => attempt,
+    input(data: string, valid?: () => boolean) {
+      return (
+        writeInput?.(encoder.encode(data), valid) ?? Promise.resolve(false)
+      );
+    },
+    prompt() {
+      const b = term?.buffer?.active;
+      return b?.getLine(b.baseY + b.cursorY)?.translateToString(true) ?? "";
+    },
+    find(text: string, back = false) {
+      if (!term) return false;
+      if (!search) {
+        search = new SearchAddon();
+        term.loadAddon(search);
+      }
+      return back ? search.findPrevious(text) : search.findNext(text);
+    },
+    scroll(action: string) {
+      if (action === "top") term?.scrollToTop();
+      if (action === "bottom") term?.scrollToBottom();
+      if (action === "up" || action === "down")
+        term?.scrollPages(action === "up" ? -1 : 1);
+    },
+    clear: () => term?.clear(),
     selection: () => term?.getSelection() ?? "",
     selectAll: () => term?.selectAll(),
     paste: (text: string) => {

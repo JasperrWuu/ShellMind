@@ -14,6 +14,15 @@ unsafe extern "C" {
     fn sm_window_corners(window: *mut std::ffi::c_void, fullscreen: bool) -> bool;
 }
 
+#[tauri::command]
+fn double_click_time() -> u32 {
+    unsafe extern "system" {
+        fn GetDoubleClickTime() -> u32;
+    }
+    // Respect the user's Windows double-click speed before executing a command.
+    unsafe { GetDoubleClickTime() }
+}
+
 fn update_corners(window: &tauri::Window) {
     if let (Ok(hwnd), Ok(fullscreen)) = (window.hwnd(), window.is_fullscreen()) {
         // Resize events and setup run on the owning UI thread.
@@ -168,6 +177,7 @@ fn main() {
             relocate_repository,
             ports,
             local_fonts,
+            double_click_time,
             choose_key,
             rdp::rdp_open,
             rdp::rdp_view,

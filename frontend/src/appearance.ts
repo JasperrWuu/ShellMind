@@ -1,3 +1,4 @@
+import { readKeys, readCommands } from "./keys";
 import { invoke } from "@tauri-apps/api/core";
 import { computed, nextTick, reactive, ref, watch, watchEffect } from "vue";
 import {
@@ -74,12 +75,18 @@ export const validFont = (v: unknown): v is string =>
 export function readAppearance(raw: string | null) {
   const state = {
     ...defaults,
+    bindings: readKeys(null),
+    commands: readCommands(null),
+    hideCommands: false,
     schemes: presets.map((s) => ({ ...s })),
     selected: 0,
   };
   if (!raw) return state;
   try {
     const data = JSON.parse(raw);
+    state.bindings = readKeys(data.bindings);
+    state.commands = readCommands(data.commands);
+    state.hideCommands = data.hideCommands === true;
     if (validFont(data.font)) state.font = data.font;
     if (weights.includes(data.weight)) state.weight = data.weight;
     if (typeof data.blink === "boolean") state.blink = data.blink;
@@ -203,7 +210,7 @@ export async function restoreAppearance() {
   } catch {
     // Never replace an unreadable repository's custom palettes with defaults.
     readFailed = true;
-    storageError.value = "外观读取失败，当前更改仅本次有效。请检查仓库并重启。";
+    storageError.value = "设置读取失败，当前更改仅本次有效。请检查仓库并重启。";
     return;
   }
   if (json) {
@@ -234,7 +241,7 @@ async function savePending() {
       storageError.value = "";
     } catch {
       retrySave = true;
-      storageError.value = "无法保存外观设置，当前更改仅本次有效。";
+      storageError.value = "无法保存设置，当前更改仅本次有效。";
       continue;
     }
     if (importing) {
@@ -267,7 +274,4 @@ export function installAppearance() {
     root.style.setProperty("--term-y", prefs.y + "px");
     root.style.setProperty("--blink-period", prefs.period + "ms");
   });
-}
-export function settingsKey(e: KeyboardEvent) {
-  return e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.key === ",";
 }

@@ -320,7 +320,7 @@ it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P"
   await w.get(".search input").trigger("focusout");
   expect(cover).toHaveBeenLastCalledWith(false, null);
   cover.mockClear();
-  await w.get('nav [title="新建连接"]').trigger("click");
+  await w.get('nav [aria-label="新建连接"]').trigger("click");
   await flushPromises();
   expect(cover).toHaveBeenLastCalledWith(false, w.get(".menu").element);
   expect(cover.mock.calls.every(([hidden]) => !hidden)).toBe(true);
@@ -333,7 +333,7 @@ it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P"
   await flushPromises();
   expect(cover).toHaveBeenLastCalledWith(false, null);
   for (const protocol of ["Telnet", "SSH"]) {
-    await w.get('nav [title="新建连接"]').trigger("click");
+    await w.get('nav [aria-label="新建连接"]').trigger("click");
     await w
       .findAll(".menu button")
       .find((b) => b.text() === protocol)!
@@ -468,7 +468,7 @@ it("keeps close actions scoped to the dialog, tab and window", async () => {
   await w.get(".cancel").trigger("click");
   expect(win.destroy).not.toHaveBeenCalled();
   expect(stop).not.toHaveBeenCalled();
-  await w.get('[title="关闭标签"]').trigger("click");
+  await w.get('[title^="关闭标签"]').trigger("click");
   expect(w.get("dialog[open]").text()).toContain("关闭会话标签？");
   expect(w.find("dialog[open] p").exists()).toBe(false);
   await w.get("dialog[open] .primary").trigger("click");

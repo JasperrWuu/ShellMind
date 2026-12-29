@@ -18,7 +18,13 @@ import logo from "../../ShellMind-MVP/03-Assets/ShellMind-Cat.svg";
 import Connect from "./Connect.vue";
 import Appearance from "./Appearance.vue";
 import { getVersion } from "@tauri-apps/api/app";
-import { flushAppearance, settingsKey } from "./appearance";
+import { workspace, textTab } from "./workspace";
+import { boxStyle, full } from "./layout";
+import { useInput } from "./input";
+import StatusBar from "./StatusBar.vue";
+import QuickDialog from "./QuickDialog.vue";
+import { chord, display, matchKey } from "./keys";
+import { flushAppearance, prefs, defaults as defaultLook } from "./appearance";
 import FolderPicker from "./FolderPicker.vue";
 import {
   protocols,
@@ -60,6 +66,7 @@ const saved = ref<Profile>(),
 const reconnect = shallowRef<Session>();
 const toast = ref("");
 let timer = 0;
+onUnmounted(() => clearTimeout(timer));
 function notify(text: string) {
   toast.value = text;
   clearTimeout(timer);
@@ -173,7 +180,18 @@ async function submit(p: Profile, secret: string | null, save: boolean) {
     const existing = p.id && tabs.value.find((x) => x.profile.id === p.id);
     if (existing) select(existing);
     else {
-      const created = factory.session({ ...p, config: { ...p.config } });
+      const created = factory.session(
+        { ...p, config: { ...p.config } },
+        {
+          mirror,
+          failed,
+          active: (id) =>
+            id === current.value?.id &&
+            !menu.value &&
+            !form.value &&
+            !settings.value,
+        },
+      );
       tabs.value = [...tabs.value, created];
       select(created);
       nextTick(() => created.connect(secret));
@@ -241,16 +259,19 @@ function allowPaste(text: string) {
   return false;
 }
 function checkPaste(e: ClipboardEvent) {
-  if (
-    (e.target as HTMLElement).closest(".screen") &&
-    !allowPaste(e.clipboardData?.getData("text") ?? "")
-  ) {
+  if ((e.target as HTMLElement).closest(".screen") && e.clipboardData) {
+    const text = e.clipboardData.getData("text");
+    const ok = allowPaste(text);
+    if (ok && !synced.value && !running.value) return;
     e.preventDefault();
     e.stopPropagation();
+    if (ok && current.value && current.value.host.contains(e.target as Node))
+      paste(current.value, text);
   }
 }
 function terminalMenu(e: MouseEvent, t: Session) {
   if (t.profile.config.kind === "RDP") return;
+  choosePane(t);
   selection.value = t.selection();
   popup(e, t);
   menu.value = "terminal";
@@ -260,12 +281,15 @@ async function terminalAction(action: "copy" | "paste" | "all", t: Session) {
   t.focus();
   if (action === "copy") return navigatorCopy(selection.value);
   if (action === "all") return t.selectAll();
-  const attempt = t.attempt();
+  const attempt = t.attempt(),
+    targets = recipients();
   try {
     const value = await navigator.clipboard.readText();
     if (
       current.value !== t ||
       attempt !== t.attempt() ||
+      targets !== recipients() ||
+      hasQuick.value ||
       t.state.status !== "已连接" ||
       !t.host.contains(document.activeElement) ||
       menu.value ||
@@ -274,7 +298,7 @@ async function terminalAction(action: "copy" | "paste" | "all", t: Session) {
       settings.value
     )
       return;
-    if (value && allowPaste(value)) t.paste(value);
+    if (value && allowPaste(value)) paste(t, value);
   } catch {
     notify("剪贴板不可用");
   }
@@ -349,6 +373,338 @@ function describeProfile(p: Profile) {
 }
 const live = (t: Session) =>
   ["已连接", "正在连接", "正在断开"].includes(t.state.status);
+
+const {
+  stage,
+  strip,
+  layout,
+  view,
+  visible,
+  split,
+  zoomed,
+  arrange,
+  detach,
+  join,
+  zoom,
+  reorder,
+  resize,
+  equalize,
+  dividerStyle,
+  ghost,
+  preview,
+  shift,
+  activate,
+  dragTab,
+} = workspace(tabs, current, select, notify);
+const {
+  synced,
+  recipients,
+  review,
+  running,
+  paused,
+  toggle: toggleSync,
+  stop: stopCommand,
+  resume,
+  mirror,
+  failed,
+  paste,
+  request,
+  execute,
+} = useInput(current, visible, notify);
+const settings = ref(false);
+const editingSlot = ref<number>(),
+  keyPage = ref(false);
+const closing = shallowRef<Session[]>([]);
+const recent: Profile[] = [];
+const searching = ref(false),
+  termQuery = ref(""),
+  noMatch = ref(false);
+const bindings = computed(() => prefs.bindings);
+const hint = (title: string, id: string) =>
+  title + (bindings.value[id] ? " · " + display(bindings.value[id]) : "");
+const hasQuick = computed(
+  () => editingSlot.value !== undefined || !!review.value,
+);
+function editSlot(t: Session, slot: number) {
+  if (current.value !== t) select(t);
+  menu.value = "";
+  editingSlot.value = slot;
+}
+function closeQuick() {
+  editingSlot.value = undefined;
+  review.value = undefined;
+  current.value?.focus();
+}
+function runReviewed() {
+  const plan = review.value;
+  if (plan) void execute(plan);
+  current.value?.focus();
+}
+function clickCommand(t: Session, slot: number) {
+  if (t !== current.value) return;
+  request(t, slot);
+  if (!review.value) t.focus();
+}
+function choosePane(t: Session) {
+  if (t !== current.value) {
+    current.value = t;
+    menu.value = "";
+  }
+}
+function toggleBroadcast() {
+  menu.value = "";
+  toggleSync();
+  current.value?.focus();
+}
+function closeSearch() {
+  searching.value = false;
+  current.value?.focus();
+}
+function findTerm(back = false) {
+  noMatch.value =
+    !!termQuery.value && !current.value?.find(termQuery.value, back);
+}
+watch(current, () => {
+  searching.value = false;
+});
+watch([mode, form, settings, editingSlot], () => {
+  if (running.value) stopCommand();
+});
+function libraryKey(e: KeyboardEvent, row: Row) {
+  const key = chord(e);
+  const id = matchKey(key, prefs.bindings, "library");
+  const p = row.profile,
+    f = row.folder;
+  if (
+    !id ||
+    ![
+      "open",
+      "delete",
+      "rename",
+      "copyHost",
+      "folder",
+      "expand",
+      "collapse",
+    ].includes(id)
+  )
+    return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat || e.isComposing) return;
+  if (id === "folder") return beginFolder(f?.[0] ?? p?.folder);
+  if (f) {
+    if (id === "rename" || id === "delete")
+      editFolder(f, id === "rename" ? "rename" : "deleteFolder");
+    else if (
+      id === "open" ||
+      (id === "expand" && !expanded.value.has(f[0])) ||
+      (id === "collapse" && expanded.value.has(f[0]))
+    )
+      toggleFolder(f[0], f[1]);
+  } else if (p) {
+    if (id === "open") launch(p);
+    if (id === "delete") askDelete(p);
+    if (id === "rename") connect(p.config.kind, p, undefined, true);
+    if (id === "copyHost") void copy(p.config);
+  }
+}
+function runAction(action: string, t?: Session) {
+  menu.value = "";
+  if (action === "settings" || action === "keys") {
+    openSettings(action === "keys");
+    return;
+  }
+  if (action === "find") {
+    menu.value = "find";
+    document.querySelector<HTMLInputElement>(".search input")?.focus();
+    return;
+  }
+  if (action === "new") {
+    document
+      .querySelector<HTMLButtonElement>("nav>button.new-tab,.welcome button")
+      ?.click();
+    return;
+  }
+  if (action === "side") {
+    side.value = !side.value;
+    return;
+  }
+  if (action === "bar") {
+    prefs.hideCommands = !prefs.hideCommands;
+    return;
+  }
+  if (protocols.some(([, k]) => k === action)) {
+    connect(action as Kind);
+    return;
+  }
+  if (action === "reopen") {
+    const p = recent.pop();
+    if (!p) return notify("没有最近关闭的标签");
+    const latest = catalog.value.profiles.find((v) => v.id === p.id);
+    if (latest) launch(latest);
+    else connect(p.config.kind, { ...p, id: 0, version: 0, hasSecret: false });
+    return;
+  }
+  if (!t) return;
+  const list = tabs.value,
+    i = list.indexOf(t);
+  if (action.startsWith("tab")) {
+    const n = Number(action.slice(3));
+    const dest = n === 9 ? list.at(-1) : list[n - 1];
+    if (dest) select(dest);
+    return;
+  }
+  switch (action) {
+    case "close":
+      askClose(t);
+      break;
+    case "after":
+    case "others":
+      closing.value =
+        action === "after" ? list.slice(i + 1) : list.filter((a) => a !== t);
+      if (closing.value.length) show("many", t);
+      break;
+    case "left":
+    case "right":
+      reorder(t, i + (action === "left" ? -1 : 1));
+      break;
+    case "next":
+    case "prev":
+      select(
+        list[(i + list.length + (action === "next" ? 1 : -1)) % list.length],
+      );
+      break;
+    case "disconnect":
+      if (live(t)) show("disconnect", t);
+      break;
+    case "retry":
+      if (!live(t)) retry(t);
+      else notify("仅可重连已断开或连接失败的会话");
+      break;
+    case "address":
+      void copy(t.profile.config);
+      break;
+    case "edit": {
+      const p = catalog.value.profiles.find((p) => p.id === t.profile.id);
+      if (p) connect(p.config.kind, p, undefined, true);
+      else if (!live(t)) editConnection(t);
+      else notify("临时会话请先断开再编辑");
+      break;
+    }
+    case "tile":
+    case "retile":
+      arrange(action === "retile");
+      break;
+    case "zoom":
+      zoom(t);
+      break;
+    case "join":
+      join(t);
+      break;
+    case "detach":
+      detach(t);
+      break;
+    case "sync":
+      toggleBroadcast();
+      break;
+    case "prevPane":
+    case "nextPane": {
+      const ids = Array.from(layout.value.panes.keys());
+      const id =
+        ids[
+          (ids.indexOf(t.id) + ids.length + (action === "prevPane" ? -1 : 1)) %
+            ids.length
+        ];
+      select(list.find((a) => a.id === id));
+      break;
+    }
+    case "copy":
+      if (t.selection()) void navigatorCopy(t.selection());
+      break;
+    case "paste":
+      void terminalAction("paste", t);
+      break;
+    case "all":
+      t.selectAll();
+      break;
+    case "clear":
+      t.clear();
+      break;
+    case "search":
+      searching.value = true;
+      noMatch.value = false;
+      nextTick(() =>
+        document.querySelector<HTMLInputElement>(".term-find input")?.select(),
+      );
+      break;
+    case "larger":
+    case "smaller":
+    case "normal":
+      prefs.size =
+        action === "normal"
+          ? defaultLook.size
+          : Math.min(
+              36,
+              Math.max(10, prefs.size + (action === "larger" ? 1 : -1)),
+            );
+      break;
+    case "up":
+    case "down":
+    case "top":
+    case "bottom":
+      t.scroll(action);
+      break;
+  }
+}
+// Capture before xterm's textarea handler so shortcuts never also reach a device.
+function hotkey(e: KeyboardEvent) {
+  if (
+    e.defaultPrevented ||
+    e.isComposing ||
+    mode.value ||
+    form.value ||
+    settings.value ||
+    hasQuick.value ||
+    ghost.value
+  )
+    return;
+  if (running.value && e.key === "Escape") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    stopCommand();
+    return;
+  }
+  const el = e.target instanceof HTMLElement ? e.target : null;
+  const terminal = el?.closest(".screen");
+  if (!terminal && el?.closest("input,textarea,select,[contenteditable=true]"))
+    return;
+  const key = chord(e),
+    t = current.value;
+  const inText = !!t && textTab(t) && !el?.closest("aside,.menu,header");
+  const slot = /^Alt\+\d$/.test(key) ? (Number(key.slice(-1)) + 9) % 10 : -1;
+  let action = matchKey(
+    key,
+    prefs.bindings,
+    inText ? "terminal" : "app",
+    split.value && inText,
+  );
+  if (menu.value && action !== "find") return;
+  if (key === "F11" && t?.profile.config.kind === "RDP") action = "fullscreen";
+  if (slot >= 0 && inText && prefs.commands[slot]) action = "quick";
+  if (!action) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (
+    e.repeat &&
+    !["larger", "smaller", "up", "down", "next", "prev"].includes(action)
+  )
+    return;
+  if (action === "fullscreen" && t?.profile.config.kind === "RDP")
+    t.profile.config.fullscreen = !t.profile.config.fullscreen;
+  else if (action === "quick" && t) request(t, slot);
+  else runAction(action, t);
+}
+
 function select(t?: Session) {
   current.value = t;
   menu.value = "";
@@ -393,9 +749,14 @@ function dismiss() {
 async function closeTab(t: Session) {
   const i = tabs.value.indexOf(t);
   await t.stop(true);
+  recent.push({ ...t.profile, config: { ...t.profile.config } });
+  if (recent.length > 20) recent.shift();
   tabs.value = tabs.value.filter((a) => a !== t);
   if (current.value === t)
-    select(tabs.value[Math.min(i, tabs.value.length - 1)]);
+    select(
+      tabs.value.find((a) => layout.value.panes.has(a.id)) ??
+        tabs.value[Math.min(i, tabs.value.length - 1)],
+    );
 }
 function askClose(t: Session) {
   if (live(t)) show("close", t);
@@ -407,6 +768,7 @@ function showError(e: unknown) {
 }
 const busy = ref(false);
 const prompts = {
+  many: ["关闭多个标签？", "关闭标签", ""],
   delete: ["删除已保存的会话？", "删除会话", "Trash2"],
   deleteFolder: ["删除文件夹？", "删除文件夹", "Trash2"],
   rename: ["重命名文件夹", "保存", "Pencil"],
@@ -420,8 +782,9 @@ const prompts = {
 const prompt = computed(
   () => prompts[mode.value as keyof typeof prompts] ?? prompts.error,
 );
-const settings = ref(false);
-function openSettings() {
+
+function openSettings(shortcuts = false) {
+  keyPage.value = shortcuts;
   menu.value = "";
   settings.value = true;
 }
@@ -438,10 +801,10 @@ watch(
   },
 );
 watch(
-  [tabs, current, mode, menu, form, settings],
+  [tabs, current, mode, menu, form, settings, hasQuick],
   () => {
     const overlay =
-      form.value || settings.value || mode.value
+      form.value || settings.value || mode.value || hasQuick.value
         ? "modal"
         : menu.value === "find"
           ? results.value
@@ -534,6 +897,10 @@ async function confirm() {
       await win.destroy();
       return;
     }
+    if (mode.value === "many") {
+      for (const t of closing.value)
+        if (tabs.value.includes(t)) await closeTab(t);
+    }
     if (chosen.value) {
       if (mode.value === "close") await closeTab(chosen.value);
       if (mode.value === "disconnect") await chosen.value.stop(false);
@@ -567,9 +934,11 @@ onMounted(() => {
     e.preventDefault();
     void requestExit();
   });
+  window.addEventListener("keydown", hotkey, true);
   window.addEventListener("keydown", shortcut);
 });
 onUnmounted(() => {
+  window.removeEventListener("keydown", hotkey, true);
   window.removeEventListener("keydown", shortcut);
   clearTimeout(timer);
   unlisten?.then((stop) => stop());
@@ -583,28 +952,10 @@ function shortcut(e: KeyboardEvent) {
     e.defaultPrevented
   )
     return;
-  if (settingsKey(e)) {
-    e.preventDefault();
-    openSettings();
-    return;
-  }
-  if (e.key === "F11" && current.value?.profile.config.kind === "RDP") {
-    e.preventDefault();
-    const c = current.value.profile.config;
-    c.fullscreen = !c.fullscreen;
-    return;
-  }
-  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") {
-    e.preventDefault();
-    connect("Terminal");
-    return;
-  }
-  if (e.ctrlKey && e.key.toLowerCase() === "p") {
-    e.preventDefault();
-    menu.value = "find";
-    document.querySelector<HTMLInputElement>(".search input")?.focus();
-  }
+  if (hasQuick.value) return;
   if (e.key === "Escape") {
+    if (searching.value) return closeSearch();
+
     if (menu.value) {
       menu.value = "";
       current.value?.focus();
@@ -642,6 +993,7 @@ function shortcut(e: KeyboardEvent) {
         <Icon name="Search" /><input
           v-model="search"
           aria-label="搜索已保存的会话"
+          :title="hint('搜索已保存的会话', 'find')"
           @focus="menu = 'find'"
           @click="menu = 'find'"
           @input="menu = 'find'"
@@ -672,7 +1024,7 @@ function shortcut(e: KeyboardEvent) {
       <button
         class="toggle"
         :class="{ collapsed: !side }"
-        title="切换连接栏"
+        :title="hint('切换连接栏', 'side')"
         :aria-expanded="side"
         @click="side = !side"
       >
@@ -698,6 +1050,7 @@ function shortcut(e: KeyboardEvent) {
             :key="name"
             :class="{ active: form?.config.kind === name }"
             @click="connect(name)"
+            :title="hint(name, name)"
           >
             <Icon :name="icon" />{{ name }}
           </button>
@@ -742,14 +1095,7 @@ function shortcut(e: KeyboardEvent) {
               :aria-expanded="expanded.has(f[0])"
               @click="toggleFolder(f[0], f[1])"
               @contextmenu.prevent="folderMenu($event, f)"
-              @keydown.f2.prevent="editFolder(f, 'rename')"
-              @keydown.delete.prevent="editFolder(f, 'deleteFolder')"
-              @keydown.right.prevent="
-                !expanded.has(f[0]) && toggleFolder(f[0], f[1])
-              "
-              @keydown.left.prevent="
-                expanded.has(f[0]) && toggleFolder(f[0], f[1])
-              "
+              @keydown="libraryKey($event, { folder: f, depth, path })"
             >
               <Icon
                 :name="expanded.has(f[0]) ? 'ChevronDown' : 'ChevronRight'"
@@ -766,9 +1112,7 @@ function shortcut(e: KeyboardEvent) {
               }"
               :title="describeProfile(p)"
               @dblclick="launch(p)"
-              @keydown.enter.prevent="launch(p)"
-              @keydown.f2.prevent="connect(p.config.kind, p, undefined, true)"
-              @keydown.delete.prevent="askDelete(p)"
+              @keydown="libraryKey($event, { profile: p, depth })"
               @contextmenu.prevent="profileMenu($event, p)"
             >
               <span>{{ p.name }}</span>
@@ -790,10 +1134,12 @@ function shortcut(e: KeyboardEvent) {
           >
             <Icon name="CircleHelp" /></button
           ><button
-            title="设置"
+            :title="hint('设置', 'settings')"
             aria-label="设置"
-            aria-keyshortcuts="Control+,"
-            @click="openSettings"
+            :aria-keyshortcuts="
+              bindings.settings?.replace('Ctrl+', 'Control+') || undefined
+            "
+            @click="openSettings()"
           >
             <Icon name="Settings" />
           </button>
@@ -812,13 +1158,16 @@ function shortcut(e: KeyboardEvent) {
         <nav @contextmenu.self.prevent="popup($event)">
           <div
             class="strip"
+            ref="strip"
+            :class="{ dragging: ghost }"
             @contextmenu.self.prevent="popup($event)"
             @wheel.prevent="
               ($event.currentTarget as HTMLElement).scrollLeft += $event.deltaY
             "
           >
             <div
-              v-for="t in tabs"
+              v-for="(t, i) in tabs"
+              :style="shift(i)"
               :key="t.id"
               @auxclick.middle.prevent="askClose(t)"
               class="tab"
@@ -826,7 +1175,9 @@ function shortcut(e: KeyboardEvent) {
               @contextmenu.prevent="popup($event, t)"
             >
               <button
-                @click="select(t)"
+                @pointerdown="dragTab($event, t)"
+                @click="activate(t)"
+                @dblclick="zoom(t)"
                 :title="t.label + ' · ' + t.state.status"
               >
                 <b :class="{ online: t.state.status === '已连接' }" />{{
@@ -834,7 +1185,7 @@ function shortcut(e: KeyboardEvent) {
                 }}
               </button>
               <button
-                title="关闭标签"
+                :title="hint('关闭标签', 'close')"
                 :aria-label="`关闭 ${t.label}`"
                 @click.stop="askClose(t)"
               >
@@ -842,7 +1193,46 @@ function shortcut(e: KeyboardEvent) {
               </button>
             </div>
           </div>
-          <button v-if="current" title="新建连接" @click="popup($event)">
+          <template
+            v-if="
+              current && textTab(current) && tabs.filter(textTab).length > 1
+            "
+          >
+            <button
+              v-if="split && !zoomed"
+              class="nav-tool"
+              :aria-pressed="synced"
+              :title="hint('同步输入', 'sync')"
+              aria-label="同步输入"
+              @click="toggleBroadcast"
+            >
+              <Icon name="Broadcast" />
+            </button>
+            <button
+              v-if="zoomed && split"
+              class="nav-tool"
+              title="还原分区"
+              @click="zoom(current)"
+            >
+              <Icon name="Expand" />
+            </button>
+            <button
+              class="nav-tool"
+              :title="hint(split ? '退出分区' : '平铺会话', 'tile')"
+              :aria-pressed="split"
+              :aria-label="split ? '退出分区' : '平铺会话'"
+              @click="arrange()"
+            >
+              <Icon name="Panes" />
+            </button>
+          </template>
+          <button
+            class="new-tab"
+            v-if="current"
+            aria-label="新建连接"
+            :title="hint('新建连接', 'new')"
+            @click="popup($event)"
+          >
             <Icon name="Plus" />
           </button>
         </nav>
@@ -856,47 +1246,110 @@ function shortcut(e: KeyboardEvent) {
             <Icon name="Plus" />新建连接
           </button>
         </div>
+
         <div
-          v-for="t in tabs"
-          :key="t.id"
-          v-show="current === t"
-          class="pane"
-          :class="{
-            desktop: t.profile.config.kind === 'RDP',
+          v-if="synced || (running && (running.count > 1 || paused))"
+          class="sync-hint"
+          role="status"
+        >
+          <Icon :name="synced ? 'Broadcast' : 'SquareTerminal'" />
+          <template v-if="synced"
+            >同步输入 · {{ visible.length }} 个会话
+            <button @click="toggleBroadcast">关闭同步</button></template
+          >
+          <template v-if="running"
+            >{{ running.name }} · {{ running.index }} / {{ running.count }}
+            <template v-if="paused"
+              >等待交互 <button @click="resume">继续发送</button></template
+            ><button @click="stopCommand">停止发送</button></template
+          >
+        </div>
+        <div class="stage" v-show="current" ref="stage">
+          <div
+            v-for="t in tabs"
+            :key="t.id"
+            v-show="view.panes.has(t.id)"
+            class="cell"
+            :style="boxStyle(view.panes.get(t.id) ?? full)"
+            :class="{ focused: split && current === t && !zoomed }"
+            :data-session="t.id"
+            @pointerdown="choosePane(t)"
+            @focusin="choosePane(t)"
+          >
+            <div class="pane" :class="{ desktop: !textTab(t) }">
+              <div
+                class="terminal-host"
+                :ref="(el) => attach(el, t)"
+                @contextmenu.prevent="terminalMenu($event, t)"
+              />
+              <ConnectionState
+                :tab="t"
+                @copy="navigatorCopy"
+                @edit="editConnection(t)"
+                @retry="retry(t)"
+                @error="showError"
+              />
+              <div
+                v-if="searching && current === t"
+                class="term-find"
+                @keydown.esc.stop="closeSearch"
+              >
+                <input
+                  aria-label="查找终端内容"
+                  placeholder="查找终端内容"
+                  v-model="termQuery"
+                  @keydown.enter.prevent="
+                    !$event.isComposing && findTerm($event.shiftKey)
+                  "
+                  @input="noMatch = false"
+                />
+                <small v-if="noMatch">未找到</small>
+                <button title="上一个" @click="findTerm(true)">
+                  <Icon name="ChevronUp" />
+                </button>
+                <button title="下一个" @click="findTerm()">
+                  <Icon name="ChevronDown" />
+                </button>
+                <button title="关闭查找" @click="closeSearch">
+                  <Icon name="X" />
+                </button>
+              </div>
+            </div>
+            <StatusBar
+              :tab="t"
+              :toast="toast"
+              :active="current === t"
+              :sync="synced"
+              @edit="editSlot(t, $event)"
+              @run="clickCommand(t, $event)"
+            />
+          </div>
+          <div
+            v-for="(d, i) in view.bars"
+            :key="i"
+            class="separator"
+            :class="d.parent.axis"
+            :style="dividerStyle(d)"
+            title="拖动调整分区，双击均分"
+            @pointerdown.prevent="resize($event, d)"
+            @dblclick="equalize(d)"
+          />
+          <div v-if="preview" class="drop-preview" :style="preview">
+            <div />
+          </div>
+        </div>
+        <footer v-if="!current"></footer>
+        <div
+          v-if="ghost"
+          class="floating-tab"
+          :style="{
+            left: ghost.left + 'px',
+            top: ghost.top + 'px',
+            width: ghost.width + 'px',
           }"
         >
-          <div
-            class="terminal-host"
-            :ref="(el) => attach(el, t)"
-            @contextmenu.prevent="terminalMenu($event, t)"
-          />
-          <ConnectionState
-            :tab="t"
-            @copy="navigatorCopy"
-            @edit="editConnection(t)"
-            @retry="retry(t)"
-            @error="showError"
-          />
+          {{ ghost.label }}
         </div>
-        <footer>
-          <template v-if="current"
-            ><b :class="{ online: current.state.status === '已连接' }" />{{
-              current.state.challenge ? "待验证" : current.state.status
-            }}<span>{{ current.profile.config.kind }}</span
-            ><span class="endpoint" :title="address(current.profile.config)">{{
-              address(current.profile.config)
-            }}</span
-            ><em v-if="current.profile.config.kind === 'RDP'" role="status">{{
-              toast || "远程桌面"
-            }}</em
-            ><template v-else-if="current.state.cols && current.state.rows"
-              ><em>UTF-8</em
-              ><span
-                >{{ current.state.cols }} × {{ current.state.rows }}</span
-              ></template
-            ></template
-          >
-        </footer>
       </article>
     </main>
     <div
@@ -917,21 +1370,28 @@ function shortcut(e: KeyboardEvent) {
           :key="name"
           @click="connect(name)"
         >
-          <Icon :name="icon" />{{ name }}
+          <Icon :name="icon" />{{ name
+          }}<kbd v-if="bindings[name]">{{ display(bindings[name]) }}</kbd>
         </button></template
       >
       <template v-else-if="menu === 'terminal' && chosen">
         <button :disabled="!selection" @click="terminalAction('copy', chosen)">
-          <Icon name="Copy" />复制
+          <Icon name="Copy" />复制<kbd>{{ display(bindings.copy) }}</kbd>
         </button>
         <button
           :disabled="chosen.state.status !== '已连接'"
           @click="terminalAction('paste', chosen)"
         >
-          <Icon name="TextCursorInput" />粘贴
+          <Icon name="TextCursorInput" />粘贴<kbd>{{
+            display(bindings.paste)
+          }}</kbd>
         </button>
         <button @click="terminalAction('all', chosen)">
-          <Icon name="ListChecks" />全选
+          <Icon name="ListChecks" />全选<kbd>{{
+            display(bindings.all)
+          }}</kbd></button
+        ><button @click="runAction('search', chosen)">
+          <Icon name="Search" />查找<kbd>{{ display(bindings.search) }}</kbd>
         </button>
       </template>
       <template v-else-if="menu === 'library'">
@@ -944,46 +1404,109 @@ function shortcut(e: KeyboardEvent) {
           <Icon name="FolderPlus" />新建子文件夹
         </button>
         <button @click="editFolder(selectedFolder, 'rename')">
-          <Icon name="Pencil" />重命名<kbd>F2</kbd>
+          <Icon name="Pencil" />重命名<kbd>{{ display(bindings.rename) }}</kbd>
         </button>
         <hr />
         <button
           class="destructive"
           @click="editFolder(selectedFolder, 'deleteFolder')"
         >
-          <Icon name="Trash2" />删除文件夹<kbd>Del</kbd>
+          <Icon name="Trash2" />删除文件夹<kbd>{{
+            display(bindings.delete)
+          }}</kbd>
         </button>
       </template>
       <template v-else-if="menu === 'profile' && saved"
-        ><button @click="launch(saved)"><Icon name="Plug" />连接</button
+        ><button @click="launch(saved)">
+          <Icon name="Plug" />连接<kbd>{{
+            display(bindings.open)
+          }}</kbd></button
         ><button @click="connect(saved.config.kind, saved, undefined, true)">
-          <Icon name="SquarePen" />编辑、重命名或移动</button
+          <Icon name="SquarePen" />编辑、重命名或移动<kbd>{{
+            display(bindings.rename)
+          }}</kbd></button
         ><button @click="copy(saved.config)">
-          <Icon name="Copy" />复制地址
+          <Icon name="Copy" />复制地址<kbd>{{
+            display(bindings.copyHost)
+          }}</kbd>
         </button>
         <hr />
         <button class="destructive" @click="askDelete(saved)">
-          <Icon name="Trash2" />删除会话
+          <Icon name="Trash2" />删除会话<kbd>{{
+            display(bindings.delete)
+          }}</kbd>
         </button></template
       ><template v-else-if="chosen"
-        ><button @click="popup($event)"><Icon name="Plus" />新建连接</button
-        ><button @click="copy(chosen.profile.config)">
-          <Icon name="Copy" />复制地址
+        ><button @click="popup($event)">
+          <Icon name="Plus" />新建连接<kbd>{{ display(bindings.new) }}</kbd>
+        </button>
+        <template v-if="textTab(chosen) && tabs.filter(textTab).length > 1">
+          <button
+            @click="
+              select(chosen);
+              runAction('retile', chosen);
+            "
+          >
+            <Icon name="Panes" />重新平铺<kbd>{{
+              display(bindings.retile)
+            }}</kbd>
+          </button>
+          <template v-if="layout.panes.has(chosen.id)">
+            <button @click="runAction('zoom', chosen)">
+              <Icon name="Expand" />{{ zoomed ? "还原分区" : "放大分区"
+              }}<kbd>{{ display(bindings.zoom) }}</kbd>
+            </button>
+            <button @click="runAction('detach', chosen)">
+              <Icon name="Minus" />移出分区<kbd>{{
+                display(bindings.detach)
+              }}</kbd>
+            </button>
+          </template>
+          <button v-else @click="runAction('join', chosen)">
+            <Icon name="Plus" />加入分区<kbd>{{ display(bindings.join) }}</kbd>
+          </button>
+        </template>
+        <button v-if="!live(chosen)" @click="runAction('retry', chosen)">
+          <Icon name="RefreshCw" />重新连接<kbd>{{
+            display(bindings.retry)
+          }}</kbd>
+        </button>
+        <button @click="copy(chosen.profile.config)">
+          <Icon name="Copy" />复制地址<kbd>{{ display(bindings.address) }}</kbd>
         </button>
         <hr />
+        <button v-if="tabs.length > 1" @click="runAction('others', chosen)">
+          <Icon name="X" />关闭其他标签<kbd>{{ display(bindings.others) }}</kbd>
+        </button>
+        <button
+          v-if="tabs.at(-1) !== chosen"
+          @click="runAction('after', chosen)"
+        >
+          <Icon name="X" />关闭右侧标签<kbd>{{ display(bindings.after) }}</kbd>
+        </button>
         <button :disabled="!live(chosen)" @click="show('disconnect', chosen)">
-          <Icon name="Unplug" />断开连接</button
+          <Icon name="Unplug" />断开连接<kbd>{{
+            display(bindings.disconnect)
+          }}</kbd></button
         ><button
           @click="
             menu = '';
             askClose(chosen);
           "
         >
-          <Icon name="X" />关闭标签
+          <Icon name="X" />关闭标签<kbd>{{ display(bindings.close) }}</kbd>
         </button></template
       >
     </div>
+    <QuickDialog
+      v-if="hasQuick"
+      :slot="editingSlot"
+      :plan="review"
+      @close="closeQuick"
+      @run="runReviewed"
+    />
     <Appearance
+      :shortcuts="keyPage"
       v-if="settings"
       @close="
         settings = false;
@@ -1061,6 +1584,12 @@ function shortcut(e: KeyboardEvent) {
         <p class="target">{{ describeProfile(saved) }}</p>
         <p>仅移除此会话的保存记录，当前连接会保留。删除后无法撤销。</p>
       </template>
+      <template v-else-if="mode === 'many'"
+        ><p>将关闭 {{ closing.length }} 个标签，并断开其中的活动连接。</p>
+        <p class="target">
+          {{ closing.map((t) => t.label).join("、") }}
+        </p></template
+      >
       <template v-else-if="mode === 'disconnect' && chosen">
         <p class="target">
           {{ describeProfile(chosen.profile) || chosen.label }}

@@ -2,6 +2,7 @@
 import { onMounted, ref, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import SegmentedControl from "./SegmentedControl.vue";
+import Keys from "./Keys.vue";
 import Icon from "./Icon.vue";
 import SelectMenu from "./SelectMenu.vue";
 import ColorField from "./ColorField.vue";
@@ -21,6 +22,9 @@ import {
 } from "./appearance";
 import { previewParts } from "./highlight";
 
+const props = defineProps<{ shortcuts?: boolean }>();
+const keyboard = ref(!!props.shortcuts);
+const keys = ref<InstanceType<typeof Keys>>();
 const emit = defineEmits<{ close: [] }>();
 const modal = ref<HTMLDialogElement>();
 const panel = ref<HTMLElement>();
@@ -90,15 +94,18 @@ onMounted(async () => {
   <dialog
     ref="modal"
     class="appearance"
-    aria-label="外观设置"
+    :aria-label="keyboard ? '快捷键设置' : '外观设置'"
     @cancel.prevent="emit('close')"
   >
     <div class="rail-settings">
       <div class="rail-title"><Icon name="Settings" />设置</div>
       <button
-        class="active-page"
-        aria-current="page"
-        @click="panel?.scrollTo(0, 0)"
+        :class="{ 'active-page': !keyboard }"
+        :aria-current="!keyboard ? 'page' : undefined"
+        @click="
+          keyboard = false;
+          panel?.scrollTo(0, 0);
+        "
       >
         <svg
           width="18"
@@ -118,6 +125,22 @@ onMounted(async () => {
         外观
       </button>
       <button
+        :class="{ 'active-page': keyboard }"
+        :aria-current="keyboard ? 'page' : undefined"
+        @click="keyboard = true"
+      >
+        <Icon name="Keyboard" />快捷键
+      </button>
+      <button
+        v-if="keyboard"
+        class="reset"
+        title="恢复默认快捷键"
+        @click="keys?.reset()"
+      >
+        <Icon name="RotateCw" />恢复默认
+      </button>
+      <button
+        v-else
         class="reset"
         title="恢复默认外观，保留自定义配色方案"
         @click="
@@ -130,171 +153,173 @@ onMounted(async () => {
     </div>
     <div class="settings-main">
       <div class="heading">
-        <h2>外观</h2>
+        <h2>{{ keyboard ? "快捷键" : "外观" }}</h2>
         <button aria-label="关闭设置" @click="emit('close')">
           <Icon name="X" />
         </button>
       </div>
-      <div
-        class="sample"
-        aria-label="终端预览"
-        :style="{
-          fontFamily,
-          fontSize: prefs.size + 'px',
-          fontWeight: prefs.weight,
-          letterSpacing: prefs.letter + 'px',
-          lineHeight: fontHeight + prefs.line + 'px',
-          padding: prefs.y + 'px ' + prefs.x + 'px',
-        }"
-      >
-        <div v-for="(line, index) in sample" :key="index">
-          <span
-            v-for="(part, i) in line"
-            :key="i"
-            :style="{ color: 'var(--term-' + part.kind + ')' }"
-            >{{ part.text }}</span><span
-            v-if="index === sample.length - 1"
-            class="caret"
-            :class="[prefs.shape, { blink: prefs.blink }]"
-          />
+      <Keys v-if="keyboard" ref="keys" /><template v-else
+        ><div
+          class="sample"
+          aria-label="终端预览"
+          :style="{
+            fontFamily,
+            fontSize: prefs.size + 'px',
+            fontWeight: prefs.weight,
+            letterSpacing: prefs.letter + 'px',
+            lineHeight: fontHeight + prefs.line + 'px',
+            padding: prefs.y + 'px ' + prefs.x + 'px',
+          }"
+        >
+          <div v-for="(line, index) in sample" :key="index">
+            <span
+              v-for="(part, i) in line"
+              :key="i"
+              :style="{ color: 'var(--term-' + part.kind + ')' }"
+              >{{ part.text }}</span><span
+              v-if="index === sample.length - 1"
+              class="caret"
+              :class="[prefs.shape, { blink: prefs.blink }]"
+            />
+          </div>
         </div>
-      </div>
-      <div v-if="storageError" role="alert">{{ storageError }}</div>
-      <div ref="panel" class="prefs">
-        <div class="scheme-row">
-          <h3>配色方案</h3>
-          <button
-            v-if="prefs.selected >= presets.length"
-            class="remove"
-            :class="{ confirming: pending === prefs.selected }"
-            :title="pending === prefs.selected ? '确认删除' : '删除当前方案'"
-            @blur="pending = null"
-            @keydown.esc.stop.prevent="pending = null"
-            @click="remove"
-          >
-            <Icon name="Trash2" />{{
-              pending === prefs.selected ? "确认删除" : ""
+        <div v-if="storageError" role="alert">{{ storageError }}</div>
+        <div ref="panel" class="prefs">
+          <div class="scheme-row">
+            <h3>配色方案</h3>
+            <button
+              v-if="prefs.selected >= presets.length"
+              class="remove"
+              :class="{ confirming: pending === prefs.selected }"
+              :title="pending === prefs.selected ? '确认删除' : '删除当前方案'"
+              @blur="pending = null"
+              @keydown.esc.stop.prevent="pending = null"
+              @click="remove"
+            >
+              <Icon name="Trash2" />{{
+                pending === prefs.selected ? "确认删除" : ""
+              }}
+            </button>
+            <SelectMenu
+              inline
+              label="配色方案"
+              v-model="prefs.selected"
+              :options="schemes"
+              :create="{ noun: '配色方案', copy: true, submit: addScheme }"
+              @open="pending = null"
+            />
+          </div>
+          <div class="palette">
+            <ColorField
+              v-for="key in colorKeys.filter((k) => k !== 'cursor')"
+              :key="key"
+              :field="key"
+            />
+          </div>
+          <div class="hint">
+            {{
+              prefs.selected < presets.length
+                ? "编辑预设颜色会自动创建副本。"
+                : "更改会自动保存到当前方案。"
             }}
-          </button>
-          <SelectMenu
-            inline
-            label="配色方案"
-            v-model="prefs.selected"
-            :options="schemes"
-            :create="{ noun: '配色方案', copy: true, submit: addScheme }"
-            @open="pending = null"
-          />
-        </div>
-        <div class="palette">
-          <ColorField
-            v-for="key in colorKeys.filter((k) => k !== 'cursor')"
-            :key="key"
-            :field="key"
-          />
-        </div>
-        <div class="hint">
-          {{
-            prefs.selected < presets.length
-              ? "编辑预设颜色会自动创建副本。"
-              : "更改会自动保存到当前方案。"
-          }}
-        </div>
-        <h3>字体与间距</h3>
-        <div class="row">
-          <span>终端字体</span
-          ><SelectMenu
-            inline
-            searchable
-            label="字体"
-            v-model="prefs.font"
-            :options="fonts"
-          />
-        </div>
-        <div class="hint" v-if="fontError">
-          本机字体列表不可用，已保留默认字体。
-        </div>
-        <div class="row">
-          <span>字体粗细</span
-          ><SelectMenu
-            inline
-            label="字体粗细"
-            v-model="prefs.weight"
-            :options="weightOptions"
-          />
-        </div>
-        <template v-for="(label, key) in controls" :key="key">
-          <template v-if="key === 'period'">
-            <h3>游标</h3>
-            <div class="row">
-              <span>游标颜色</span><ColorField field="cursor" />
-            </div>
-            <div class="row">
-              <span>游标外观</span>
-              <SegmentedControl
-                v-model="prefs.shape"
-                label="游标外观"
-                :options="shapes"
-              >
-                <template #icon="{ value }"
-                  ><span :class="['caret', value]"
-                /></template>
-              </SegmentedControl>
-            </div>
-            <div class="row">
-              <span>游标闪烁</span
-              ><button
-                class="switch"
-                aria-label="游标闪烁"
-                role="switch"
-                :aria-checked="prefs.blink"
-                @click="prefs.blink = !prefs.blink"
-              ></button>
-            </div>
-          </template>
-          <div
-            class="row"
-            :class="{ inactive: key === 'period' && !prefs.blink }"
-          >
-            <span>{{ label }}</span>
-            <div class="measure">
-              <input
-                type="range"
-                :aria-label="label"
-                :aria-valuetext="
-                  prefs[key] + (key === 'period' ? ' 毫秒' : ' 像素')
-                "
-                :style="{
-                  '--fill':
-                    ((prefs[key] - limits[key][0]) /
-                      (limits[key][1] - limits[key][0])) *
-                      100 +
-                    '%',
-                }"
-                :disabled="key === 'period' && !prefs.blink"
-                :min="limits[key][0]"
-                :max="limits[key][1]"
-                :step="limits[key][2]"
-                v-model.number="prefs[key]"
-              />
-              <div class="value">
+          </div>
+          <h3>字体与间距</h3>
+          <div class="row">
+            <span>终端字体</span
+            ><SelectMenu
+              inline
+              searchable
+              label="字体"
+              v-model="prefs.font"
+              :options="fonts"
+            />
+          </div>
+          <div class="hint" v-if="fontError">
+            本机字体列表不可用，已保留默认字体。
+          </div>
+          <div class="row">
+            <span>字体粗细</span
+            ><SelectMenu
+              inline
+              label="字体粗细"
+              v-model="prefs.weight"
+              :options="weightOptions"
+            />
+          </div>
+          <template v-for="(label, key) in controls" :key="key">
+            <template v-if="key === 'period'">
+              <h3>游标</h3>
+              <div class="row">
+                <span>游标颜色</span><ColorField field="cursor" />
+              </div>
+              <div class="row">
+                <span>游标外观</span>
+                <SegmentedControl
+                  v-model="prefs.shape"
+                  label="游标外观"
+                  :options="shapes"
+                >
+                  <template #icon="{ value }"
+                    ><span :class="['caret', value]"
+                  /></template>
+                </SegmentedControl>
+              </div>
+              <div class="row">
+                <span>游标闪烁</span
+                ><button
+                  class="switch"
+                  aria-label="游标闪烁"
+                  role="switch"
+                  :aria-checked="prefs.blink"
+                  @click="prefs.blink = !prefs.blink"
+                ></button>
+              </div>
+            </template>
+            <div
+              class="row"
+              :class="{ inactive: key === 'period' && !prefs.blink }"
+            >
+              <span>{{ label }}</span>
+              <div class="measure">
                 <input
-                  type="number"
-                  :aria-label="label + '数值'"
+                  type="range"
+                  :aria-label="label"
+                  :aria-valuetext="
+                    prefs[key] + (key === 'period' ? ' 毫秒' : ' 像素')
+                  "
+                  :style="{
+                    '--fill':
+                      ((prefs[key] - limits[key][0]) /
+                        (limits[key][1] - limits[key][0])) *
+                        100 +
+                      '%',
+                  }"
                   :disabled="key === 'period' && !prefs.blink"
                   :min="limits[key][0]"
                   :max="limits[key][1]"
                   :step="limits[key][2]"
-                  :value="prefs[key]"
-                  @change="setNumber(key, $event)"
-                  @keydown.enter.prevent="
-                    ($event.target as HTMLInputElement).blur()
-                  "
-                />{{ key === "period" ? "ms" : "px" }}
+                  v-model.number="prefs[key]"
+                />
+                <div class="value">
+                  <input
+                    type="number"
+                    :aria-label="label + '数值'"
+                    :disabled="key === 'period' && !prefs.blink"
+                    :min="limits[key][0]"
+                    :max="limits[key][1]"
+                    :step="limits[key][2]"
+                    :value="prefs[key]"
+                    @change="setNumber(key, $event)"
+                    @keydown.enter.prevent="
+                      ($event.target as HTMLInputElement).blur()
+                    "
+                  />{{ key === "period" ? "ms" : "px" }}
+                </div>
               </div>
             </div>
-          </div>
-        </template>
-      </div>
+          </template>
+        </div>
+      </template>
     </div>
   </dialog>
 </template>
