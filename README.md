@@ -35,7 +35,11 @@ npm.cmd --prefix frontend run desktop
 
 **一键构建 Windows 发布版**。先退出正在运行的 ShellMind，再双击仓库根目录的 [Build.cmd](Build.cmd)。它会检查工具和前端依赖，必要时运行 `npm ci`，随后构建前端并编译桌面应用。窗口会保留构建结果，失败时请查看上方报错。命令行可用 `.\Build.cmd --no-pause` 跳过最后的按键等待。
 
-构建成功后直接运行 `target/release/ShellMind.exe`，使用系统 WebView2，无需启动 Vite。已安装依赖时也可手动执行以下命令。
+构建成功后，可以只复制 `target/release/ShellMind.exe` 到其他目录运行。发布版已嵌入前端资源，无需复制项目、`dist` 或 `.pdb` 文件，也无需安装 Node.js 和 Rust。运行环境为 Windows x64，需有 WebView2 Runtime。使用 RDP 还需要系统远程桌面控件。
+
+在同一台电脑上使用同一个 Windows 账户，移动 EXE 后仍可读取原来的会话和外观设置。只复制 EXE 到其他电脑或账户不会带走这些数据。SSH 私钥和自定义起始目录需在原路径可用，建议使用绝对路径。
+
+已安装构建依赖时也可手动执行以下命令。
 
 ```powershell
 npm.cmd --prefix frontend run build

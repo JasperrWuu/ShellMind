@@ -151,6 +151,43 @@ it("bounds the DOM for a large library while reaching offscreen sessions by keyb
     w.unmount();
   }
 });
+it("dismisses an empty folder on blur or Enter without creating a record", async () => {
+  const w = mount(App, { attachTo: document.body });
+  try {
+    await flushPromises();
+    const calls = vi.mocked(invoke).mock.calls.length;
+    for (const name of ["", "   "]) {
+      await w.get('[title="新建文件夹"]').trigger("click");
+      await flushPromises();
+      const input = w.get<HTMLInputElement>(".foldername");
+      expect(document.activeElement).toBe(input.element);
+      await input.setValue(name);
+      w.get<HTMLInputElement>(".search input").element.focus();
+      await flushPromises();
+      expect(w.find(".foldername").exists()).toBe(false);
+    }
+    await w.get('[title="新建文件夹"]').trigger("click");
+    await w.get(".library form").trigger("submit");
+    expect(w.find(".foldername").exists()).toBe(false);
+    expect(vi.mocked(invoke).mock.calls.slice(calls)).toEqual([]);
+  } finally {
+    w.unmount();
+  }
+});
+it("preserves a typed folder on blur but discards it on Escape", async () => {
+  const w = mount(App);
+  await flushPromises();
+  const create = w.get('[title="新建文件夹"]');
+  await create.trigger("click");
+  await w.get(".foldername").setValue("实验室");
+  await w.get(".foldername").trigger("blur");
+  expect(w.get<HTMLInputElement>(".foldername").element.value).toBe("实验室");
+  await w.get(".foldername").trigger("keydown", { key: "Escape" });
+  expect(w.find(".foldername").exists()).toBe(false);
+  await create.trigger("click");
+  expect(w.get<HTMLInputElement>(".foldername").element.value).toBe("");
+  w.unmount();
+});
 it("shows new folders in their parent until explicitly opened", async () => {
   const w = mount(App);
   await flushPromises();

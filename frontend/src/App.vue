@@ -67,15 +67,22 @@ function notify(text: string) {
 async function refresh() {
   catalog.value = await invoke<Catalog>("catalog");
 }
-function focusFolder() {
+const folderInput = ref<HTMLInputElement>();
+function beginFolder() {
+  if (creatingBusy.value) return;
+  creating.value = true;
+  folderError.value = "";
   creatingIn.value = folder.value;
-  nextTick(() =>
-    document.querySelector<HTMLInputElement>(".foldername")?.focus(),
-  );
+  nextTick(() => folderInput.value?.focus());
+}
+function cancelFolder() {
+  creating.value = false;
+  folderName.value = "";
+  folderError.value = "";
 }
 function filterFolder(id: number) {
   scope.value = folder.value = id;
-  creating.value = false;
+  cancelFolder();
   library.value?.reset();
 }
 function toggleFolder(id: number, parent: number) {
@@ -101,12 +108,12 @@ async function createFolder(parent: number, name: string) {
 const creatingBusy = ref(false);
 async function newFolder() {
   if (creatingBusy.value) return;
+  const name = folderName.value.trim();
+  if (!name) return cancelFolder();
   creatingBusy.value = true;
   try {
-    await createFolder(creatingIn.value, folderName.value);
-    creating.value = false;
-    folderName.value = "";
-    folderError.value = "";
+    await createFolder(creatingIn.value, name);
+    cancelFolder();
   } catch (e) {
     folderError.value = String(e);
   } finally {
@@ -576,14 +583,7 @@ function shortcut(e: KeyboardEvent) {
         </section>
         <div class="sessions">
           Sessions
-          <button
-            title="新建文件夹"
-            @click="
-              creating = true;
-              folderError = '';
-              focusFolder();
-            "
-          >
+          <button title="新建文件夹" @click="beginFolder">
             <Icon name="FolderPlus" />
           </button>
         </div>
@@ -591,13 +591,16 @@ function shortcut(e: KeyboardEvent) {
           <template #header>
             <form v-if="creating" @submit.prevent="newFolder">
               <input
+                ref="folderInput"
                 class="foldername"
                 placeholder="新建文件夹"
+                aria-label="新建文件夹"
                 v-model="folderName"
                 :disabled="creatingBusy"
-                @keydown.esc.stop="creating = false"
+                @blur="!folderName.trim() && cancelFolder()"
+                @keydown.esc.stop="cancelFolder"
               />
-              <p role="alert">{{ folderError }}</p>
+              <p v-if="folderError" role="alert">{{ folderError }}</p>
             </form>
             <p v-if="!rows.length && !creating">还没有保存的会话</p>
           </template>

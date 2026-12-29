@@ -4,7 +4,7 @@
 
 ## 断点与 Git 状态
 
-- 本轮以 `main` 的 `f67c100` 为基线，已核对推送前的远程分支。当前版本可通过 `git log -1 --oneline` 查看。
+- 性能与外观优化从 `f67c100` 交付至 `a24238d`。后续调整了侧栏开关的悬停与键盘焦点背景，保留点击范围。新建会话文件夹时，空白输入失焦或按 Enter 自动收起，有内容时失焦保留，Esc 放弃输入。
 - `b432574` 已包含早期终端布局、目录交互及原生 RDP 可见性修复。`f67c100` 包含凭据存储、SSH 协商处理、RDP 和目录选择改进，以及 Windows 构建脚本。历史上的发送远程请求对应已推送版本。
 - 本轮保留了接续时工作区中的菜单、圆角、目录筛选、串口和外观设置，连同后续性能优化和测试一起交付。
 - 重新接续时先运行 `git status -sb`、`git diff --stat` 和 `git diff --cached --stat`。还要读取未跟踪文件，单看 HEAD 会漏掉新功能。保留当前工作区，在原有修改上继续。构建产物位于 `target/release/ShellMind.exe`，不纳入源码。
@@ -49,6 +49,7 @@
 
 ## 本轮验证与剩余计划
 
+- 在本机独立临时目录中仅放入发布版 `ShellMind.exe`，从该目录启动，确认窗口响应、WebView2 子进程和「新建文件夹」按钮，正常关闭后目录内仍只有 EXE。未验证缺少运行时的全新系统。
 - Edge 独立测试窗口使用构建后的前端和模拟 IPC 数据，检查了最小 760 × 500 窗口、亮暗设置、字体搜索、混合日志和重新加载。新建配色、告警色、Consolas 17 px、字距、竖线游标及 600 ms 闪烁周期均能恢复。字体枚举另由 Windows 原生测试覆盖。
 - 接续时补测了自定义配色的新建、编辑、重开和删除，以及跨行高亮、ANSI 和清理逻辑。发现无效 IPv6 混合地址被部分着色、局部更新文字时跨行高亮残留，均已修复并复测。
 - 尚待外部环境验证的项目包括原防火墙握手、真实 RDP 登录与缩放、实体串口回环和多 DPI 设备。若防火墙仍失败，记录脱敏错误和设备型号，勿记录地址、密码或私钥。RDP 重点复查登录后首帧、拖动窗口、Ctrl+P 和加号菜单。
@@ -57,7 +58,7 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `npm.cmd --prefix frontend test` | 5 个文件，42 项通过。Node 测试环境提示 localStorage 不可用，存储单测使用替身，另在 Edge 实测重载。 |
+| `npm.cmd --prefix frontend test` | 5 个文件，44 项通过。Node 测试环境提示 localStorage 不可用，存储单测使用替身，另在 Edge 实测重载。 |
 | `cargo test --workspace --locked` | 23 项通过，另有 1 项依赖 Windows 桌面的测试单独运行。 |
 | `cargo test --locked -p shellmind-app create_and_release_control -- --ignored` | Windows 原生窗口与 RDP 控件专项测试 1 项通过。 |
 | `cargo fmt --all -- --check`、`cargo clippy --workspace --locked --all-targets -- -D warnings` | 通过。 |

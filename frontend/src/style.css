@@ -81,6 +81,26 @@ header > button {
   position: relative;
   width: 66px;
 }
+header .toggle i {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  transition: background 0.14s;
+}
+.toggle:hover:enabled {
+  background: none;
+}
+.toggle:hover:enabled i {
+  background: var(--hover);
+}
+.toggle:focus-visible {
+  outline: none;
+}
+.toggle:focus-visible i {
+  outline: 1px solid var(--accent);
+}
 .toggle::after {
   content: "";
   position: absolute;
@@ -531,7 +551,7 @@ header > button :is(i, svg) {
   width: 16px;
   height: 16px;
 }
-header .toggle :is(i, svg),
+header .toggle svg,
 h2 > i,
 h2 > i svg {
   width: 20px;
@@ -711,6 +731,7 @@ article footer > :not(.endpoint) {
 }
 @media (prefers-reduced-motion: reduce) {
   button,
+  header .toggle i,
   .tab button:last-child {
     transition: none;
   }
