@@ -322,19 +322,21 @@ em {
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  color: var(--muted);
+  gap: 4px;
 }
-.welcome i,
-.welcome svg {
-  height: 46px;
-  width: 46px;
+.welcome button {
+  width: min(216px, 90%);
+  height: 40px;
+  border-radius: 7px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
+}
+.welcome button:is(:hover, :focus-visible) {
   color: var(--accent);
 }
-h1 {
-  margin: 29px 0 14px;
-  color: var(--ink);
-  font-size: 21px;
-  font-weight: 500;
+.welcome button:active:enabled {
+  background: var(--selected);
 }
 button.primary {
   height: 34px;
@@ -350,15 +352,6 @@ button.primary:hover:enabled {
 }
 button.primary:active:enabled {
   background: var(--pressed);
-}
-.welcome button {
-  margin-top: 28px;
-  width: 130px;
-}
-.welcome button :is(i, svg) {
-  width: 16px;
-  height: 16px;
-  color: inherit;
 }
 .menu,
 dialog {

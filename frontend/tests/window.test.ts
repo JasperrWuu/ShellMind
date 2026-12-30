@@ -8,8 +8,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { desktop } from "../src/rdp";
 import { defaults } from "../src/connections";
 import { restoreAppearance } from "../src/appearance";
+import config from "../../src-tauri/tauri.conf.json";
 
-vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "3.2.1" }));
+vi.mock("@tauri-apps/api/app", () => ({
+  getVersion: async () => config.version,
+}));
 vi.mock("@tauri-apps/api/window", () => {
   const win = {
     onCloseRequested: vi.fn(),
@@ -370,6 +373,9 @@ it("reserves shortcuts for a live desktop and allows deliberate local search", a
     await flushPromises();
     await w.get(".confirmation .primary").trigger("click");
     await flushPromises();
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      "Beta Release 1.0",
+    );
     expect(w.get("article footer [role=status]").text()).toBe("复制成功");
     expect(w.find(".toast").exists()).toBe(false);
   } finally {
@@ -512,6 +518,7 @@ it("keeps close actions scoped to the dialog, tab and window", async () => {
   await flushPromises();
   expect(stop).toHaveBeenCalledWith(true);
   expect(w.find(".tab").exists()).toBe(false);
+  expect(w.findAll(".welcome button")).toHaveLength(5);
   await w.get(".quit").trigger("click");
   await flushPromises();
   expect(win.destroy).toHaveBeenCalledOnce();
@@ -611,7 +618,7 @@ it("has a version dialog and repository action independent of the folder scope",
     await flushPromises();
     await w.get('[aria-label="查看产品版本"]').trigger("click");
     await flushPromises();
-    expect(w.get("dialog[open]").text()).toContain("3.2.1");
+    expect(w.get("dialog[open] .version").text()).toBe("Beta Release 1.0");
     await w.get(".cancel").trigger("click");
     await w.get("aside footer .location").trigger("click");
     vi.mocked(invoke).mockResolvedValueOnce("D:/test-data");
@@ -780,6 +787,74 @@ async function connectedTabs(count: number) {
   expect(w.findAll(".tab")).toHaveLength(count);
   return w;
 }
+
+it("opens all five forms directly from a text-only start page and retains the new connection shortcut", async () => {
+  const w = await connectedTabs(0);
+  try {
+    const list = w.get(".welcome");
+    expect(list.find("h1,svg,img,i").exists()).toBe(false);
+    const rows = list.findAll("button");
+    expect(rows.map((b) => b.text())).toEqual([
+      "本地终端",
+      "SSH 连接",
+      "Telnet 连接",
+      "RDP 连接",
+      "串口连接",
+    ]);
+    rows[0].element.focus();
+    await rows[0].trigger("keydown", { key: "ArrowUp" });
+    expect(document.activeElement).toBe(rows[4].element);
+    for (const [i, label] of [
+      "本地终端",
+      "SSH",
+      "Telnet",
+      "RDP",
+      "Serial",
+    ].entries()) {
+      await rows[i].trigger("click");
+      await flushPromises();
+      expect(w.get("dialog.connect[open] h2").text()).toContain(label);
+      expect(w.find(".context").exists()).toBe(false);
+      await w.get(".connect .cancel").trigger("click");
+    }
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "n", ctrlKey: true, shiftKey: true }),
+    );
+    await flushPromises();
+    expect(w.findAll(".context button")).toHaveLength(5);
+    expect(w.find(".connect").exists()).toBe(false);
+  } finally {
+    w.unmount();
+  }
+});
+
+it("accepts a single plain Enter on the exit confirmation and cleans up every session", async () => {
+  const w = await connectedTabs(2);
+  const win = getCurrentWindow();
+  vi.mocked(win.destroy).mockClear();
+  try {
+    await w.get(".quit").trigger("click");
+    const card = w.get("dialog.confirmation[open]");
+    expect(document.activeElement).toBe(card.element);
+    for (const opt of [
+      { repeat: true },
+      { isComposing: true },
+      { ctrlKey: true },
+      { shiftKey: true },
+    ])
+      await card.trigger("keydown", { key: "Enter", ...opt });
+    await card.get(".cancel").trigger("keydown", { key: "Enter" });
+    expect(stop).not.toHaveBeenCalled();
+    expect(win.destroy).not.toHaveBeenCalled();
+    await card.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(stop).toHaveBeenCalledWith(false);
+    expect(win.destroy).toHaveBeenCalledOnce();
+  } finally {
+    w.unmount();
+  }
+});
 
 it.each(["关闭标签", "关闭其他标签", "关闭右侧标签"])(
   "closes the requested tabs directly from %s",

@@ -44,6 +44,13 @@ const win = getCurrentWindow();
 const protocolIcon = Object.fromEntries(
   protocols.map(([icon, name]) => [name, icon]),
 );
+const connectionLabels: Record<Kind, string> = {
+  Terminal: "本地终端",
+  SSH: "SSH 连接",
+  Telnet: "Telnet 连接",
+  RDP: "RDP 连接",
+  Serial: "串口连接",
+};
 function attach(el: unknown, t: Session) {
   if (el instanceof HTMLElement && !el.firstChild) el.append(t.host);
 }
@@ -227,7 +234,9 @@ async function showInfo(action: "about" | "repository") {
   show(action);
   try {
     const value = await (action === "about"
-      ? getVersion()
+      ? getVersion().then((v) =>
+          v.replace(/^(\d+\.\d+)\.0-beta$/, "Beta Release $1"),
+        )
       : invoke<string>("repository_path"));
     if (mode.value === action) details.value = value;
   } catch (e) {
@@ -357,6 +366,7 @@ const side = ref(true),
   search = ref(""),
   error = ref("");
 const dialog = ref<HTMLDialogElement>(),
+  newTab = ref<HTMLButtonElement>(),
   results = ref<HTMLElement>(),
   popupMenu = ref<HTMLElement>(),
   mode = ref(""),
@@ -524,9 +534,7 @@ function runAction(action: string, t?: Session) {
     return;
   }
   if (action === "new") {
-    document
-      .querySelector<HTMLButtonElement>("nav>button.new-tab,.welcome button")
-      ?.click();
+    popup();
     return;
   }
   if (action === "side") {
@@ -737,10 +745,13 @@ function select(t?: Session) {
       ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
   );
 }
-function popup(e: MouseEvent, t?: Session) {
+function popup(e?: MouseEvent, t?: Session) {
+  const target =
+    (e?.currentTarget as HTMLElement | null) ?? newTab.value ?? strip.value;
+  if (!target) return;
   chosen.value = t;
-  const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  const keyboard = !e.clientX && !e.clientY;
+  const anchor = target.getBoundingClientRect();
+  const keyboard = !e || (!e.clientX && !e.clientY);
   pos.value = {
     "--x": (keyboard ? anchor.left : e.clientX) + "px",
     "--y": (keyboard ? anchor.bottom + 4 : e.clientY + 8) + "px",
@@ -1291,6 +1302,7 @@ function shortcut(e: KeyboardEvent) {
           </template>
           <button
             class="new-tab"
+            ref="newTab"
             v-if="current"
             aria-label="新建连接"
             :title="hint('新建连接', 'new')"
@@ -1299,14 +1311,21 @@ function shortcut(e: KeyboardEvent) {
             <Icon name="Plus" />
           </button>
         </nav>
-        <div v-if="!current" class="welcome">
-          <Icon name="SquareTerminal" />
-          <h1>还没有打开的会话</h1>
-          从左侧选择协议或已保存的会话。<button
-            class="primary"
-            @click="popup($event)"
+        <div
+          v-if="!current"
+          class="welcome"
+          role="group"
+          aria-label="新建连接"
+          @keydown.up="cycle($event, $event.currentTarget as HTMLElement)"
+          @keydown.down="cycle($event, $event.currentTarget as HTMLElement)"
+        >
+          <button
+            v-for="[, name] in protocols"
+            :key="name"
+            :title="bindings[name] ? display(bindings[name]) : undefined"
+            @click="connect(name)"
           >
-            <Icon name="Plus" />新建连接
+            {{ connectionLabels[name] }}
           </button>
         </div>
 
@@ -1609,6 +1628,9 @@ function shortcut(e: KeyboardEvent) {
       tabindex="-1"
       autofocus
       @keydown="cardKeys"
+      @keydown.enter.self.exact="
+        mode === 'exit' && !$event.isComposing && !$event.repeat && confirm()
+      "
       class="confirmation"
       :class="{
         danger: ['delete', 'deleteFolder', 'disconnect', 'exit'].includes(mode),
@@ -1627,7 +1649,7 @@ function shortcut(e: KeyboardEvent) {
         />
         <Icon v-else-if="prompt[2]" :name="prompt[2]" />{{ prompt[0] }}
       </h2>
-      <p v-if="mode === 'about'" class="version">版本 {{ details || "…" }}</p>
+      <p v-if="mode === 'about'" class="version">{{ details || "…" }}</p>
       <template v-else-if="mode === 'repository'">
         <p>此处保存会话、加密凭据、SSH 信任记录、设置和日志。</p>
         <div class="repository-path">
