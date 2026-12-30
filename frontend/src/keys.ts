@@ -60,6 +60,7 @@ export const groups = [
     [
       ["copy", "复制选中文本", "Ctrl+Shift+C"],
       ["paste", "粘贴文本", "Ctrl+Shift+V"],
+      ["pasteLocalIp", "粘贴本地 IP 地址", "Alt+I"],
       ["all", "全选终端内容", "Ctrl+Shift+A"],
       ["search", "查找终端内容", "Ctrl+Shift+F"],
       ["clear", "清空终端显示"],
@@ -191,6 +192,9 @@ export function readKeys(data: unknown) {
     const v = (data as Record<string, unknown>)[a.id];
     if (typeof v === "string" && (!v || !invalid(v, a.scope))) keys[a.id] = v;
   }
+  // New defaults must not displace a shortcut saved by an older version.
+  for (const a of actions)
+    if (!(a.id in data) && conflict(a, keys[a.id], keys)) keys[a.id] = "";
   for (const a of actions) if (conflict(a, keys[a.id], keys)) keys[a.id] = "";
   return keys;
 }

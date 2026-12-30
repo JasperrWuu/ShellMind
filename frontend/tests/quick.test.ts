@@ -59,6 +59,12 @@ function setup() {
 it("round trips defaults and custom commands while filtering reserved keys and control codes", () => {
   expect(readKeys(defaults)).toEqual(defaults);
   expect(defaults.RDP).toBe("");
+  expect(matchKey("Alt+I", defaults, "terminal")).toBe("pasteLocalIp");
+  expect(matchKey("Alt+I", defaults, "app")).toBeUndefined();
+  expect(readKeys({ next: "Alt+I" })).toMatchObject({
+    next: "Alt+I",
+    pasteLocalIp: "",
+  });
   for (const a of actions) {
     expect(conflict(a, defaults[a.id], defaults)).toBeUndefined();
     if (a.key) expect(invalid(a.key, a.scope)).toBe("");

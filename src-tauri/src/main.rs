@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod clipboard;
 mod connections;
+mod local_ip;
 mod logs;
 mod rdp;
 use connections::*;
@@ -216,6 +217,7 @@ fn main() {
             ports,
             local_fonts,
             clipboard::clipboard_text,
+            local_ip::usg0_ipv4,
             logs::set_recording,
             choose_key,
             rdp::rdp_open,

@@ -293,15 +293,19 @@ function terminalMenu(e: MouseEvent, t: Session) {
   popup(e, t);
   menu.value = "terminal";
 }
-async function terminalAction(action: "copy" | "paste" | "all", t: Session) {
+async function terminalAction(
+  action: "copy" | "paste" | "pasteLocalIp" | "all",
+  t: Session,
+) {
   menu.value = "";
   t.focus();
   if (action === "copy") return navigatorCopy(selection.value);
   if (action === "all") return t.selectAll();
+  const localIp = action === "pasteLocalIp";
   const attempt = t.attempt(),
     targets = recipients();
   try {
-    const value = await invoke<string>("clipboard_text");
+    const value = await invoke<string>(localIp ? "usg0_ipv4" : "clipboard_text");
     if (
       current.value !== t ||
       attempt !== t.attempt() ||
@@ -316,8 +320,8 @@ async function terminalAction(action: "copy" | "paste" | "all", t: Session) {
     )
       return;
     if (value) paste(t, value);
-  } catch {
-    notify("剪贴板不可用");
+  } catch (error) {
+    notify(localIp ? String(error) : "剪贴板不可用");
   }
 }
 function profileMenu(e: MouseEvent, p: Profile) {
@@ -629,7 +633,8 @@ function runAction(action: string, t?: Session) {
       if (t.selection()) void navigatorCopy(t.selection());
       break;
     case "paste":
-      void terminalAction("paste", t);
+    case "pasteLocalIp":
+      void terminalAction(action, t);
       break;
     case "all":
       t.selectAll();

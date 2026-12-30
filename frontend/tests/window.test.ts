@@ -383,6 +383,39 @@ it("reserves shortcuts for a live desktop and allows deliberate local search", a
   }
   w.unmount();
 });
+it("looks up usg0 on each Alt+I and never pastes a stale or missing IP", async () => {
+  const w = mount(App, { attachTo: document.body });
+  try {
+    await flushPromises();
+    await w.get("section button").trigger("click");
+    await w.get(".connect form").trigger("submit");
+    await flushPromises();
+    const host = w.get(".screen");
+    paste.mockClear();
+    const key = { key: "i", altKey: true };
+    vi.mocked(invoke).mockResolvedValueOnce("192.0.2.10");
+    await host.trigger("keydown", key);
+    await flushPromises();
+    expect(invoke).toHaveBeenLastCalledWith("usg0_ipv4");
+    expect(paste).toHaveBeenCalledExactlyOnceWith("192.0.2.10");
+    await host.trigger("keydown", { ...key, repeat: true });
+    vi.mocked(invoke).mockRejectedValueOnce("未找到网络适配器 usg0");
+    await host.trigger("keydown", key);
+    await flushPromises();
+    expect(w.text()).toContain("未找到网络适配器 usg0");
+    let resolve!: (text: string) => void;
+    vi.mocked(invoke).mockReturnValueOnce(
+      new Promise<string>((r) => (resolve = r)),
+    );
+    await host.trigger("keydown", key);
+    w.get<HTMLInputElement>(".search input").element.focus();
+    resolve("192.0.2.11");
+    await flushPromises();
+    expect(paste).toHaveBeenCalledTimes(1);
+  } finally {
+    w.unmount();
+  }
+});
 it("pastes multiline clipboard data directly through the native reader and rejects a stale focus", async () => {
   const w = mount(App, { attachTo: document.body });
   try {
