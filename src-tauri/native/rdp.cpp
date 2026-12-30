@@ -37,6 +37,40 @@ struct DisplaySize {
     }
 };
 
+// Focus can move between Win-down and Win-up. Reconcile each side separately
+// on handoff. A key still physically held on entry must finish its real chord.
+struct WindowsKeys {
+    static constexpr unsigned left = 1, right = 2, both = left|right;
+    bool owned = false;
+    bool retried = false;
+    unsigned pending = 0;
+
+    unsigned transition(bool next, unsigned held, bool restore = false) {
+        unsigned release = 0;
+        if (next) {
+            if (!owned || restore) {
+                pending = both;
+                retried = false;
+            }
+            release = pending & ~held;
+            pending = held;
+        } else {
+            if (owned) release = both;
+            pending = 0;
+        }
+        owned = next;
+        return release;
+    }
+};
+
+// SendKeys uses WM_KEYUP lParams: extended scan code, previous state,
+// transition bit and one repeat. Never synthesize input on the local PC.
+static constexpr LONG windowsKeyUp(unsigned scan) {
+    return static_cast<LONG>(0xC1000001u | (scan << 16));
+}
+static_assert(windowsKeyUp(0x5b) == static_cast<LONG>(0xC15B0001u));
+static_assert(windowsKeyUp(0x5c) == static_cast<LONG>(0xC15C0001u));
+
 // Only called from the owning Win32 UI thread. Never expose COM to the webview.
 struct Desktop {
     HWND hwnd = nullptr;
@@ -45,8 +79,32 @@ struct Desktop {
     DisplaySize display;
     ComPtr<IUnknown> host;
     ComPtr<rdp::IMsRdpClient10> client;
+    ComPtr<rdp::IMsRdpClientNonScriptable> keyboard;
+    WindowsKeys keys;
     bool ole = false;
+    void syncWindowsKeys(bool active, bool restore = false) {
+        if (!keyboard || (active==keys.owned && !restore && !keys.pending)) return;
+        unsigned held = 0;
+        if (active) {
+            if (GetAsyncKeyState(VK_LWIN) & 0x8000) held |= WindowsKeys::left;
+            if (GetAsyncKeyState(VK_RWIN) & 0x8000) held |= WindowsKeys::right;
+        }
+        const unsigned mask = keys.transition(active,held,restore);
+        if (!mask) return;
+        VARIANT_BOOL up[2] = {VARIANT_TRUE,VARIANT_TRUE};
+        LONG data[2]{};
+        LONG count = 0;
+        if (mask & WindowsKeys::left) data[count++] = windowsKeyUp(0x5b);
+        if (mask & WindowsKeys::right) data[count++] = windowsKeyUp(0x5c);
+        // A reconnect can report Connected before the input channel is ready.
+        if (FAILED(keyboard->SendKeys(count,up,data)) && active && !keys.retried) {
+            keys.pending |= mask;
+            keys.retried = true;
+        }
+    }
     ~Desktop() {
+        syncWindowsKeys(false);
+        keyboard.Reset();
         if (client) client->Disconnect();
         if (hwnd && IsWindow(hwnd)) DestroyWindow(hwnd);
         client.Reset();
@@ -77,6 +135,7 @@ extern "C" HRESULT sm_create(HWND parent, Desktop** out) {
     if (!attach) return E_NOINTERFACE;
     CHECK(CoCreateInstance(rdp::CLSID_MsRdpClient10NotSafeForScripting,nullptr,
               CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&d->client)));
+    CHECK(d->client.As(&d->keyboard));
     // Keep Wry's paint area intact under Tauri's transparent resize handles.
     // WebView2 already clips siblings, so put the control beside it inside
     // Wry instead of applying WS_CLIPSIBLINGS to the whole browser container.
@@ -129,13 +188,6 @@ extern "C" HRESULT sm_connect(Desktop* d,const wchar_t* server,int port,const wc
     d->display.height = h;
     return d->client->Connect();
 }
-extern "C" int sm_state(Desktop* d) {
-    short status = 0;
-    if (FAILED(d->client->get_Connected(&status))) return -1;
-    if (status == 1 && (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE))
-        d->display.apply(d->client.Get(),GetTickCount64());
-    return status;
-}
 
 // Only non-modal menus use a native cutout.
 static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip) {
@@ -167,7 +219,9 @@ static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip) {
     return S_OK;
 }
 
-static void releaseInput(HWND host) {
+static void releaseInput(Desktop* d) {
+    d->syncWindowsKeys(false);
+    HWND host = d->hwnd;
     HWND focus = GetFocus();
     if (focus && (focus==host || IsChild(host,focus)))
         SetFocus(GetAncestor(host,GA_ROOT));
@@ -181,9 +235,19 @@ static void focusSurface(Desktop* d) {
     SetFocus(surface);
 }
 
-extern "C" void sm_focus(Desktop* d) {
-    HWND root=GetAncestor(d->hwnd,GA_ROOT);
-    if (root && root==GetForegroundWindow() && !IsIconic(root)) focusSurface(d);
+extern "C" int sm_state(Desktop* d, bool focus) {
+    short status = 0;
+    if (FAILED(d->client->get_Connected(&status))) return -1;
+    if (status == 1 && (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) {
+        HWND root = GetAncestor(d->hwnd,GA_ROOT);
+        bool available = root && root==GetForegroundWindow() && !IsIconic(root) &&
+                         d->cutout==std::array<int,5>{};
+        if (focus && available) focusSurface(d);
+        // The app may lose and regain focus between two status checks.
+        d->syncWindowsKeys(available && IsChild(d->hwnd,GetFocus()),focus);
+        d->display.apply(d->client.Get(),GetTickCount64());
+    }
+    return status;
 }
 
 // One frame per modal, from this control's client area only. The browser
@@ -195,7 +259,7 @@ extern "C" void sm_preview(Desktop* d,FrameVisitor visit,void* context) {
     if (!(GetWindowLongW(host,GWL_STYLE) & WS_VISIBLE) ||
         !GetClientRect(host,&rect)) return;
     if (rect.right<=0 || rect.bottom<=0) return;
-    releaseInput(host);
+    releaseInput(d);
     // A connection can be opened directly from the + menu.
     if (d->cutout != std::array<int,5>{}) {
         if (FAILED(clipMenu(d,rect.right,rect.bottom,nullptr))) return;
@@ -245,11 +309,11 @@ extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = 
     if (w<=0 || h<=0) {
         // Wry's container would focus its first child (currently RDP).
         // Its top-level focus handler moves focus to the WebView2 controller.
-        releaseInput(host);
+        releaseInput(d);
         if (shown) ShowWindow(host,SW_HIDE);
         return S_OK;
     }
-    if (clip) releaseInput(host);
+    if (clip) releaseInput(d);
     CHECK(clipMenu(d,w,h,clip));
     d->display.resize(w,h,GetTickCount64());
     // Polling also repairs z-order changes without repainting stable frames.
@@ -269,6 +333,17 @@ extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = 
 extern "C" void sm_release(Desktop* d) { delete d; }
 
 extern "C" HRESULT sm_probe(HWND parent){
+    // Entry, steady focus, loss, re-entry with a held key and explicit refocus.
+    WindowsKeys state;
+    if (state.transition(false,0) || state.transition(true,0)!=WindowsKeys::both ||
+        state.transition(true,0) || state.transition(false,0)!=WindowsKeys::both ||
+        state.transition(false,0) ||
+        state.transition(true,WindowsKeys::left)!=WindowsKeys::right ||
+        state.transition(true,WindowsKeys::left) ||
+        state.transition(true,0)!=WindowsKeys::left ||
+        state.transition(true,WindowsKeys::right,true)!=WindowsKeys::left ||
+        state.transition(true,0)!=WindowsKeys::right ||
+        state.transition(true,0,true)!=WindowsKeys::both) return E_FAIL;
     DisplaySize plan;
     plan.resize(800,600,0);
     if (plan.due) return E_FAIL;

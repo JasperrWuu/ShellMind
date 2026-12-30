@@ -19,8 +19,7 @@ unsafe extern "C" {
         h: i32,
         follow_window: bool,
     ) -> i32;
-    fn sm_state(d: *mut c_void) -> i32;
-    fn sm_focus(d: *mut c_void);
+    fn sm_state(d: *mut c_void, focus: bool) -> i32;
     fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32, clip: *const i32) -> i32;
     fn sm_preview(
         d: *mut c_void,
@@ -185,10 +184,8 @@ pub async fn rdp_view(
                 d.place(rect, clip)?;
                 Vec::new()
             };
-            let state = unsafe { sm_state(d.0) };
-            if focus == Some(true) && state == 1 && rect[2] > 0 && rect[3] > 0 && clip.is_none() {
-                unsafe { sm_focus(d.0) };
-            }
+            let restore = focus == Some(true) && rect[2] > 0 && rect[3] > 0 && clip.is_none();
+            let state = unsafe { sm_state(d.0, restore) };
             if frame.is_empty() {
                 Ok(InvokeResponseBody::Json(state.to_string()))
             } else {

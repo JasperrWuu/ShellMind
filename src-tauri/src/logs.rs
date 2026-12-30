@@ -123,16 +123,22 @@ fn stem(name: &str) -> String {
         trimmed.into()
     }
 }
-fn create(repo: &Repository, name: &str, auto: bool) -> Result<(BufWriter<File>, String)> {
-    let mut time = Default::default();
-    unsafe { GetLocalTime(&mut time) };
-    let base = format!(
-        "{}_{:04}-{:02}-{:02}",
+fn log_name(name: &str, time: &windows_sys::Win32::Foundation::SYSTEMTIME) -> String {
+    format!(
+        "{}_{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
         stem(name),
         time.wYear,
         time.wMonth,
-        time.wDay
-    );
+        time.wDay,
+        time.wHour,
+        time.wMinute,
+        time.wSecond
+    )
+}
+fn create(repo: &Repository, name: &str, auto: bool) -> Result<(BufWriter<File>, String)> {
+    let mut time = Default::default();
+    unsafe { GetLocalTime(&mut time) };
+    let base = log_name(name, &time);
     repo.with_store(|store| {
         let mut dir = store.0.parent().ok_or("找不到仓库位置")?.to_owned();
         if auto {

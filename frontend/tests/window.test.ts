@@ -22,6 +22,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     command === "rdp_view" ? 1 : { folders: [], profiles: [] },
   ),
 }));
+let sessionId = 0;
 const stop = vi.fn().mockResolvedValue(undefined);
 const cover = vi.fn(),
   paste = vi.fn(),
@@ -29,7 +30,7 @@ const cover = vi.fn(),
 vi.mock("../src/terminal", () => ({
   session: (profile: unknown) => ({
     profile,
-    id: 1,
+    id: ++sessionId,
     label: "shell",
     host: Object.assign(document.createElement("div"), {
       className: "screen",
@@ -507,9 +508,7 @@ it("keeps close actions scoped to the dialog, tab and window", async () => {
   expect(win.destroy).not.toHaveBeenCalled();
   expect(stop).not.toHaveBeenCalled();
   await w.get('[title^="关闭标签"]').trigger("click");
-  expect(w.get("dialog[open]").text()).toContain("关闭会话标签？");
-  expect(w.find("dialog[open] p").exists()).toBe(false);
-  await w.get("dialog[open] .primary").trigger("click");
+  expect(w.find("dialog[open]").exists()).toBe(false);
   await flushPromises();
   expect(stop).toHaveBeenCalledWith(true);
   expect(w.find(".tab").exists()).toBe(false);
@@ -764,6 +763,93 @@ it("starts menus without a selected item, cycles enabled options, and reflects t
     await w.get(".screen").trigger("contextmenu");
     await flushPromises();
     expect(w.get(".context").text()).toContain("开启日志记录");
+  } finally {
+    w.unmount();
+  }
+});
+
+async function connectedTabs(count: number) {
+  stop.mockClear();
+  const w = mount(App, { attachTo: document.body });
+  await flushPromises();
+  for (let i = 0; i < count; i++) {
+    await w.get("section button").trigger("click");
+    await w.get(".connect form").trigger("submit");
+    await flushPromises();
+  }
+  expect(w.findAll(".tab")).toHaveLength(count);
+  return w;
+}
+
+it.each(["关闭标签", "关闭其他标签", "关闭右侧标签"])(
+  "closes the requested tabs directly from %s",
+  async (action) => {
+    const w = await connectedTabs(3);
+    try {
+      const tabs = w.findAll(".tab");
+      await tabs[1].trigger("contextmenu");
+      await w
+        .findAll(".context button")
+        .find((b) => b.text().startsWith(action))!
+        .trigger("click");
+      await flushPromises();
+      expect(w.find("dialog[open]").exists()).toBe(false);
+      const keep =
+        action === "关闭标签"
+          ? [0, 2]
+          : action === "关闭其他标签"
+            ? [1]
+            : [0, 1];
+      expect(stop).toHaveBeenCalledTimes(3 - keep.length);
+      expect(w.findAll(".tab").map((t) => t.element)).toEqual(
+        keep.map((i) => tabs[i].element),
+      );
+      expect(w.get(".tab.active").element).toBe(tabs[keep.at(-1)!].element);
+    } finally {
+      w.unmount();
+    }
+  },
+);
+
+it("shares pending cleanup for middle click and the close shortcut", async () => {
+  const w = await connectedTabs(1);
+  try {
+    let finish!: () => void;
+    stop.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await w
+      .get(".screen")
+      .trigger("keydown", { key: "w", ctrlKey: true, shiftKey: true });
+    expect(stop).toHaveBeenCalledOnce();
+    w.get(".tab").element.dispatchEvent(
+      new MouseEvent("auxclick", { button: 1, bubbles: true }),
+    );
+    expect(stop).toHaveBeenCalledOnce();
+    expect(w.find("dialog[open]").exists()).toBe(false);
+    finish();
+    await flushPromises();
+    expect(w.find(".tab").exists()).toBe(false);
+  } finally {
+    w.unmount();
+  }
+});
+
+it("keeps a tab available for retry when cleanup fails", async () => {
+  const w = await connectedTabs(1);
+  try {
+    stop.mockRejectedValueOnce("stop failed");
+    w.get(".tab").element.dispatchEvent(
+      new MouseEvent("auxclick", { button: 1, bubbles: true }),
+    );
+    await flushPromises();
+    expect(w.get(".tab").exists()).toBe(true);
+    expect(w.text()).toContain("stop failed");
+    await w.get('[title^="关闭标签"]').trigger("click");
+    await flushPromises();
+    expect(w.find(".tab").exists()).toBe(false);
   } finally {
     w.unmount();
   }

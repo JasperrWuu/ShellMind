@@ -17,6 +17,19 @@ fn no_error(_: bool) {
     panic!("unexpected log failure")
 }
 #[test]
+fn filenames_include_local_time_to_the_second() {
+    let time = windows_sys::Win32::Foundation::SYSTEMTIME {
+        wYear: 2026,
+        wMonth: 2,
+        wDay: 8,
+        wHour: 9,
+        wMinute: 5,
+        wSecond: 3,
+        ..Default::default()
+    };
+    assert_eq!(log_name("核心:01", &time), "核心_01_2026-02-08_09-05-03");
+}
+#[test]
 fn automatic_and_partial_manual_logs_preserve_utf8_across_frames() {
     let (root, logs) = setup();
     let k = (10, 1);

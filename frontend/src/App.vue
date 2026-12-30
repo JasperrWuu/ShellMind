@@ -426,7 +426,7 @@ const {
 const settings = ref(false);
 const editingSlot = ref<number>(),
   keyPage = ref(false);
-const closing = shallowRef<Session[]>([]);
+const closing = new Map<Session, Promise<void>>();
 const recent: Profile[] = [];
 const searching = ref(false),
   termQuery = ref(""),
@@ -560,13 +560,14 @@ function runAction(action: string, t?: Session) {
   }
   switch (action) {
     case "close":
-      askClose(t);
+      closeTabs([t]);
       break;
     case "after":
     case "others":
-      closing.value =
-        action === "after" ? list.slice(i + 1) : list.filter((a) => a !== t);
-      if (closing.value.length) show("many", t);
+      if (i >= 0)
+        closeTabs(
+          action === "after" ? list.slice(i + 1) : list.filter((a) => a !== t),
+        );
       break;
     case "left":
     case "right":
@@ -760,21 +761,60 @@ function dismiss() {
   mode.value = "";
   current.value?.focus();
 }
-async function closeTab(t: Session) {
-  const i = tabs.value.indexOf(t);
-  await t.stop(true);
-  recent.push({ ...t.profile, config: { ...t.profile.config } });
-  if (recent.length > 20) recent.shift();
-  tabs.value = tabs.value.filter((a) => a !== t);
-  if (current.value === t)
-    select(
-      tabs.value.find((a) => layout.value.panes.has(a.id)) ??
-        tabs.value[Math.min(i, tabs.value.length - 1)],
-    );
-}
-function askClose(t: Session) {
-  if (live(t)) show("close", t);
-  else closeTab(t).catch((e) => showError(e));
+async function closeTabs(targets: Session[]) {
+  menu.value = "";
+  const requested = new Set(targets);
+  const batch = tabs.value.filter((t) => requested.has(t) && !closing.has(t));
+  if (!batch.length) return;
+  // Start the whole batch before awaiting any one transport. Repeated clicks
+  // and app exit share the same cleanup, even while a connection is opening.
+  const results = await Promise.allSettled(
+    batch.map((t) => {
+      const work = t.stop(true);
+      closing.set(t, work);
+      return work;
+    }),
+  );
+  const removed = new Set<Session>();
+  const errors: string[] = [];
+  batch.forEach((t, i) => {
+    closing.delete(t);
+    const result = results[i];
+    if (result.status === "rejected") {
+      errors.push(t.label + " · " + String(result.reason));
+      return;
+    }
+    removed.add(t);
+    recent.push({ ...t.profile, config: { ...t.profile.config } });
+  });
+  if (recent.length > 20) recent.splice(0, recent.length - 20);
+  if (removed.size) {
+    const active = current.value;
+    const index = active ? tabs.value.indexOf(active) : -1;
+    tabs.value = tabs.value.filter((t) => !removed.has(t));
+    const restoreFocus =
+      !mode.value &&
+      !menu.value &&
+      !form.value &&
+      !settings.value &&
+      !hasQuick.value &&
+      !document.activeElement?.closest(
+        "input,textarea:not(.xterm-helper-textarea),select,[contenteditable=true]",
+      );
+    if (active && removed.has(active)) {
+      const next =
+        tabs.value.find((t) => layout.value.panes.has(t.id)) ??
+        tabs.value[Math.min(index, tabs.value.length - 1)];
+      if (restoreFocus) select(next);
+      else current.value = next;
+    } else if (
+      restoreFocus &&
+      (document.activeElement === document.body ||
+        document.activeElement?.closest(".tab"))
+    )
+      active?.focus();
+  }
+  if (errors.length) notify("关闭失败 · " + errors.join("，"));
 }
 function showError(e: unknown) {
   show("error");
@@ -782,12 +822,10 @@ function showError(e: unknown) {
 }
 const busy = ref(false);
 const prompts = {
-  many: ["关闭多个标签？", "关闭标签", ""],
   delete: ["删除已保存的会话？", "删除会话", "Trash2"],
   deleteFolder: ["删除文件夹？", "删除文件夹", "Trash2"],
   rename: ["重命名文件夹", "保存", "Pencil"],
   exit: ["退出 ShellMind？", "退出", ""],
-  close: ["关闭会话标签？", "关闭", ""],
   disconnect: ["断开当前连接？", "断开连接", "Unplug"],
   repository: ["管理仓库", "更换位置", "FolderOpen"],
   about: ["ShellMind", "复制版本号", ""],
@@ -906,19 +944,13 @@ async function confirm() {
       return;
     }
     if (mode.value === "exit") {
-      await Promise.all(tabs.value.map((t) => t.stop(false)));
+      await Promise.all(tabs.value.map((t) => closing.get(t) ?? t.stop(false)));
       await flushAppearance();
       await win.destroy();
       return;
     }
-    if (mode.value === "many") {
-      for (const t of closing.value)
-        if (tabs.value.includes(t)) await closeTab(t);
-    }
-    if (chosen.value) {
-      if (mode.value === "close") await closeTab(chosen.value);
-      if (mode.value === "disconnect") await chosen.value.stop(false);
-    }
+    if (mode.value === "disconnect" && chosen.value)
+      await (closing.get(chosen.value) ?? chosen.value.stop(false));
     dismiss();
   } catch (e) {
     error.value = String(e);
@@ -1193,7 +1225,7 @@ function shortcut(e: KeyboardEvent) {
               v-for="(t, i) in tabs"
               :style="shift(i)"
               :key="t.id"
-              @auxclick.middle.prevent="askClose(t)"
+              @auxclick.middle.prevent="closeTabs([t])"
               class="tab"
               :class="{ active: t === current }"
               @contextmenu.prevent="popup($event, t)"
@@ -1211,7 +1243,7 @@ function shortcut(e: KeyboardEvent) {
               <button
                 :title="hint('关闭标签', 'close')"
                 :aria-label="`关闭 ${t.label}`"
-                @click.stop="askClose(t)"
+                @click.stop="closeTabs([t])"
               >
                 <Icon name="X" />
               </button>
@@ -1533,12 +1565,7 @@ function shortcut(e: KeyboardEvent) {
           <Icon name="Unplug" />断开连接<kbd>{{
             display(bindings.disconnect)
           }}</kbd></button
-        ><button
-          @click="
-            menu = '';
-            askClose(chosen);
-          "
-        >
+        ><button @click="closeTabs([chosen])">
           <Icon name="X" />关闭标签<kbd>{{ display(bindings.close) }}</kbd>
         </button></template
       >
@@ -1584,14 +1611,8 @@ function shortcut(e: KeyboardEvent) {
       @keydown="cardKeys"
       class="confirmation"
       :class="{
-        danger: [
-          'delete',
-          'deleteFolder',
-          'disconnect',
-          'close',
-          'exit',
-        ].includes(mode),
-        compact: mode === 'close' || mode === 'exit',
+        danger: ['delete', 'deleteFolder', 'disconnect', 'exit'].includes(mode),
+        compact: mode === 'exit',
       }"
       aria-labelledby="confirmation-title"
       @cancel.prevent="!busy && dismiss()"
@@ -1640,12 +1661,6 @@ function shortcut(e: KeyboardEvent) {
         <p class="target">{{ describeProfile(saved) }}</p>
         <p>仅移除此会话的保存记录，当前连接会保留。删除后无法撤销。</p>
       </template>
-      <template v-else-if="mode === 'many'"
-        ><p>将关闭 {{ closing.length }} 个标签，并断开其中的活动连接。</p>
-        <p class="target">
-          {{ closing.map((t) => t.label).join("、") }}
-        </p></template
-      >
       <template v-else-if="mode === 'disconnect' && chosen">
         <p class="target">
           {{ describeProfile(chosen.profile) || chosen.label }}

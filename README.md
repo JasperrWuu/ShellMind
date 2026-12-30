@@ -6,7 +6,7 @@ ShellMind 是面向网络运维的 Windows 桌面终端。用户可以在多个�
 
 [项目进度与接续记录](docs/progress.md) · [开发与验收](docs/delivery.md)
 
-从左栏选择连接方式，或用「新建连接」和标签栏加号选择协议。文本连接各自保留终端画面，右击标签可复制地址、断开或关闭。重连不回放上一条命令。
+从左栏选择连接方式，或用「新建连接」和标签栏加号选择协议。文本连接各自保留终端画面，右击标签可复制地址、断开或关闭。单个或批量关闭标签会直接断开对应连接，不再弹窗确认。重连不回放上一条命令。
 
 | 入口 | 当前行为 |
 | --- | --- |
@@ -54,7 +54,7 @@ cargo build --release --locked --features custom-protocol
 
 ShellMind 先检查 `%ProgramFiles%\PowerShell\7\pwsh.exe`，再检查 PATH 中的绝对目录。程序不附带 PowerShell 运行时。可用 `$PSVersionTable.PSVersion` 查看当前版本。PowerShell 的命令、参数、字符串、错误和目录颜色会跟随终端配色，切换方案无需重连。
 
-RDP 连接成功、切回标签或关闭弹窗时，前台的远程画面恢复键盘焦点。使用远程画面时，Win+R 等组合键交给远程桌面处理。Windows 保留本地的 Ctrl+Alt+Delete，操作远程安全界面请用 [Ctrl+Alt+End](https://learn.microsoft.com/en-us/windows/win32/termserv/imsrdpclientadvancedsettings-interface)。打开新建连接或设置时，背景会变暗，远程画面停在打开弹窗时的那一帧。连接保持在线，关闭弹窗后恢复实时画面和输入。
+RDP 连接成功、切回标签或关闭弹窗时，前台的远程画面恢复键盘焦点。切换焦点时，控件会校正远端左右 Win 键的状态，避免松键事件丢失。使用远程画面时，Win+R 等组合键交给远程桌面处理。Windows 保留本地的 Ctrl+Alt+Delete，操作远程安全界面请用 [Ctrl+Alt+End](https://learn.microsoft.com/en-us/windows/win32/termserv/imsrdpclientadvancedsettings-interface)。打开新建连接或设置时，背景会变暗，远程画面停在打开弹窗时的那一帧。连接保持在线，关闭弹窗后恢复实时画面和输入。
 
 退格键在本地终端、SSH 下默认发送 DEL，在 Telnet、串口下发送 BS。设备使用另一种约定时按 Shift+Backspace。
 
@@ -77,7 +77,7 @@ RDP 连接成功、切回标签或关闭弹窗时，前台的远程画面恢复�
 
 ### 会话日志
 
-- SSH、串口和 Telnet 成功连接后自动在当前仓库的 `logs` 子目录创建 `设备名称_YYYY-MM-DD.txt`。同一天重连或同名时追加 `_2`、`_3` 等序号。
+- SSH、串口和 Telnet 成功连接后自动在当前仓库的 `logs` 子目录创建 `设备名称_YYYY-MM-DD_HH-mm-ss.txt`。自动和手动日志均使用本机 24 小时制时间，同一秒内同名时追加 `_2`、`_3` 等序号。
 - 右击终端画面或标签，选「开启日志记录」在仓库根目录另存一份从此刻开始的输出。底栏出现记录图标后，右击选「关闭日志记录」结束手动记录。自动日志继续写入。本地终端只支持手动记录，RDP 不记录。
 - 文件采用 UTF-8 纯文本，包含设备回显。仓库位置可在「管理仓库」查看。切换仓库后新日志使用新目录，已打开的日志继续写到原文件。日志不会随数据库自动迁移或清理，请妥善保管。
 
