@@ -21,6 +21,7 @@ vi.mock("@tauri-apps/api/window", () => {
   return { getCurrentWindow: () => win };
 });
 vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class {},
   invoke: vi.fn(async (command: string) =>
     command === "rdp_view" ? 1 : { folders: [], profiles: [] },
   ),
@@ -546,6 +547,8 @@ it("hides native desktop for an inactive tab and closes it with its attempt", as
       user: "user",
       resolution: "auto",
       fullscreen: false,
+      clipboard: false,
+      systemKeys: "remote",
     },
     "",
     vi.fn(),
@@ -558,12 +561,16 @@ it("hides native desktop for an inactive tab and closes it with its attempt", as
   await flushPromises();
   expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
     target: [7, 2],
+    blocked: true,
+    fullscreen: false,
     rect: [0, 0, 0, 0],
   });
   d.cover(false);
   await flushPromises();
   expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
     target: [7, 2],
+    blocked: false,
+    fullscreen: false,
     rect: [258, 78, 1182, 732],
   });
   await d.close();
@@ -587,23 +594,34 @@ it("rechecks RDP placement after connection without uncovering a hidden tab", as
         user: "user",
         resolution: "auto",
         fullscreen: false,
+        clipboard: false,
+        systemKeys: "remote",
       },
       "",
       status,
     );
     top = 80;
-    vi.mocked(invoke).mockResolvedValueOnce(1);
-    await vi.advanceTimersByTimeAsync(400);
+    (
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([name]) => name === "rdp_open")
+        .at(-1)![1] as any
+    ).channel.onmessage({ target: [8, 1], generation: 1, phase: "ready" });
+    await vi.advanceTimersByTimeAsync(1000);
     expect(status).toHaveBeenCalledWith(1);
     expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
       target: [8, 1],
+      blocked: false,
+      fullscreen: false,
       rect: [0, 80, 800, 600],
     });
     d.cover(true);
-    vi.mocked(invoke).mockResolvedValueOnce(1);
-    await vi.advanceTimersByTimeAsync(400);
+
+    await vi.advanceTimersByTimeAsync(1000);
     expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
       target: [8, 1],
+      blocked: true,
+      fullscreen: false,
       rect: [0, 0, 0, 0],
     });
   } finally {

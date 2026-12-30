@@ -59,6 +59,7 @@ function setup() {
 it("round trips defaults and custom commands while filtering reserved keys and control codes", () => {
   expect(readKeys(defaults)).toEqual(defaults);
   expect(defaults.RDP).toBe("");
+  expect(invalid("Ctrl+Alt+Shift+F12", "app")).not.toBe("");
   for (const a of actions) {
     expect(conflict(a, defaults[a.id], defaults)).toBeUndefined();
     if (a.key) expect(invalid(a.key, a.scope)).toBe("");

@@ -979,17 +979,7 @@ function leaveMenu(e: FocusEvent) {
     menu.value = "";
 }
 let unlisten: ReturnType<typeof win.onCloseRequested>;
-let unlistenFocus: ReturnType<typeof win.onFocusChanged> | undefined;
 onMounted(() => {
-  unlistenFocus = win.onFocusChanged?.(({ payload: focused }) => {
-    const t = current.value;
-    if (
-      focused &&
-      t?.profile.config.kind === "RDP" &&
-      !document.activeElement?.closest("input,textarea,.picker,.menu,dialog")
-    )
-      t.focus();
-  });
   refresh().catch(showError);
   unlisten = win.onCloseRequested((e) => {
     e.preventDefault();
@@ -1003,7 +993,6 @@ onUnmounted(() => {
   window.removeEventListener("keydown", shortcut);
   clearTimeout(timer);
   unlisten?.then((stop) => stop());
-  unlistenFocus?.then((stop) => stop());
 });
 function shortcut(e: KeyboardEvent) {
   if (
@@ -1041,6 +1030,7 @@ function shortcut(e: KeyboardEvent) {
     class="window"
     @contextmenu.prevent
     @pointerdown="menu = ''"
+    @rdp-dismiss="menu = ''"
     @paste.capture="checkPaste"
   >
     <header data-tauri-drag-region>

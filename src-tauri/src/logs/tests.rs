@@ -257,7 +257,9 @@ fn auto_logging_only_applies_to_device_connections() {
                 port: 3389,
                 user: "operator".into(),
                 resolution: "auto".into(),
-                fullscreen: false
+                fullscreen: false,
+                clipboard: false,
+                system_keys: Default::default(),
             },
             "RDP"
         )

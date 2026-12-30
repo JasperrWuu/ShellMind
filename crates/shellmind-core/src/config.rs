@@ -6,6 +6,15 @@ mod credentials;
 mod repository;
 pub use repository::Repository;
 
+#[derive(Default, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SystemKeys {
+    Local,
+    #[default]
+    Remote,
+    Fullscreen,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum Config {
@@ -39,6 +48,10 @@ pub enum Config {
         user: String,
         resolution: String,
         fullscreen: bool,
+        #[serde(default)]
+        clipboard: bool,
+        #[serde(default, rename = "systemKeys")]
+        system_keys: SystemKeys,
     },
 }
 pub fn canonical(host: &str) -> Result<String> {
@@ -157,6 +170,9 @@ impl Store {
  CREATE TABLE IF NOT EXISTS appearance(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS known_hosts(host TEXT,port INTEGER,key BLOB NOT NULL,PRIMARY KEY(host,port));
  CREATE TABLE IF NOT EXISTS profile_secrets(profile INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,protected BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS rdp_preferences(profile INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,preferences TEXT NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS reset_rdp_preferences AFTER UPDATE OF options ON profiles
+ BEGIN DELETE FROM rdp_preferences WHERE profile=NEW.id; END;
  PRAGMA user_version=2;COMMIT;"))
     }
     fn conn(&self) -> Result<Connection> {
@@ -179,12 +195,25 @@ impl Store {
         // is promoting the contents of a folder at the same time.
         let c = db(conn.transaction())?;
         let mut stmt = db(c.prepare(
-            "SELECT id,version,folder,name,options,profile IS NOT NULL
-             FROM profiles LEFT JOIN profile_secrets ON profile=id ORDER BY id",
+            "SELECT id,version,folder,name,options,s.profile IS NOT NULL,p.preferences
+             FROM profiles LEFT JOIN profile_secrets s ON s.profile=id
+             LEFT JOIN rdp_preferences p ON p.profile=id ORDER BY id",
         ))?;
         let mut rows = db(stmt.query([]))?;
         let mut profiles = vec![];
         while let Some(r) = db(rows.next())? {
+            let mut config =
+                serde_json::from_str(&db(r.get::<_, String>(4))?).map_err(|_| "配置无效")?;
+            if let Config::RDP {
+                clipboard,
+                system_keys,
+                ..
+            } = &mut config
+                && let Some(value) = db(r.get::<_, Option<String>>(6))?
+            {
+                (*clipboard, *system_keys) =
+                    serde_json::from_str(&value).map_err(|_| "远程桌面设置无效")?;
+            }
             profiles.push(SavedProfile {
                 has_secret: db(r.get(5))?,
                 profile: Profile {
@@ -192,8 +221,7 @@ impl Store {
                     version: db(r.get(1))?,
                     folder: db(r.get(2))?,
                     name: db(r.get(3))?,
-                    config: serde_json::from_str(&db(r.get::<_, String>(4))?)
-                        .map_err(|_| "配置无效")?,
+                    config,
                 },
             })
         }
@@ -284,7 +312,14 @@ impl Store {
         }
         let mut conn = self.conn()?;
         let c = db(conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
-        let opts = serde_json::to_string(&p.config).map_err(|_| "配置无效")?;
+        // Old builds reject unknown fields. Keep the v2 options shape and
+        // invalidate opt-ins when an old build rewrites a login target.
+        let mut options = serde_json::to_value(&p.config).map_err(|_| "配置无效")?;
+        if let Some(fields) = options.as_object_mut() {
+            fields.remove("clipboard");
+            fields.remove("systemKeys");
+        }
+        let opts = options.to_string();
         let mut previous = None;
         if p.id == 0 {
             db(c.execute(
@@ -312,6 +347,20 @@ impl Store {
                 return Err("记录已变更，请重新打开".into());
             }
             p.version += 1
+        }
+        if let Config::RDP {
+            clipboard,
+            system_keys,
+            ..
+        } = &p.config
+            && (*clipboard || *system_keys != SystemKeys::default())
+        {
+            let preferences =
+                serde_json::to_string(&(clipboard, system_keys)).map_err(|_| "远程桌面设置无效")?;
+            db(c.execute(
+                "INSERT INTO rdp_preferences(profile,preferences) VALUES(?,?)",
+                params![p.id, preferences],
+            ))?;
         }
         let context = credentials::binding(p.id, &p.config)?;
         let has_secret = match secret.as_deref().map(String::as_str) {

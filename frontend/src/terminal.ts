@@ -9,7 +9,11 @@ import { dark, fontFamily, fontHeight, prefs, scheme } from "./appearance";
 import { highlightTerminal } from "./highlight";
 
 import { address, type Profile } from "./connections";
-type Challenge = { algorithm: string; fingerprint: string };
+type Challenge = {
+  algorithm: string;
+  fingerprint: string;
+  certificateError?: string;
+};
 type Frame =
   | ({ type: "trust" } & Challenge)
   | { type: "ready" }
@@ -319,11 +323,19 @@ export function session(initial: Profile, bridge?: InputBridge) {
           dest.attempt,
           profile.config,
           secret,
-          (value, error) => {
+          (value, error, fingerprint) => {
             if (attempt !== dest.attempt || state.status === "正在断开") return;
+            state.challenge = null;
             if (value === 1) {
               state.status = "已连接";
-              if (bridge?.active(id)) rdp.focus();
+            } else if (value === 2) {
+              state.status = "正在连接";
+              if (fingerprint)
+                state.challenge = {
+                  algorithm: "SHA-256",
+                  fingerprint,
+                  certificateError: error,
+                };
             } else ended(error);
           },
           saved,
@@ -387,8 +399,8 @@ export function session(initial: Profile, bridge?: InputBridge) {
     state.error = "";
     if (term) term.options.disableStdin = true;
     try {
-      await opening;
       if (profile.config.kind === "RDP") await rdp.close();
+      else await opening;
       if (registered) await invoke("stop", { target: target(), remove });
     } finally {
       stopping = false;
@@ -413,6 +425,10 @@ export function session(initial: Profile, bridge?: InputBridge) {
     answer: async (challenge: Challenge, accept: boolean) => {
       if (state.challenge !== challenge) return;
       state.challenge = null;
+      if (profile.config.kind === "RDP") {
+        await rdp.action(accept ? "trust" : "reject", challenge.fingerprint);
+        return;
+      }
       const dest = target();
       await invoke("answer", { target: dest, accept }).catch((e) => {
         if (attempt === dest.attempt && state.status === "正在连接") report(e);
@@ -475,10 +491,7 @@ export function session(initial: Profile, bridge?: InputBridge) {
     stop,
     focus: () =>
       nextTick(() => {
-        if (profile.config.kind === "RDP") {
-          if (state.status === "已连接" && bridge?.active(id)) rdp.focus();
-          return;
-        }
+        if (profile.config.kind === "RDP") return;
         layout();
         term?.focus();
       }),

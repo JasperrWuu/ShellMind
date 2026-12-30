@@ -280,9 +280,28 @@ async function submit() {
               :disabled="c.fullscreen"
             />
           </div>
-          <label class="check"
-            ><input type="checkbox" v-model="c.fullscreen" />全屏</label
-          >
+          <div class="fields">
+            <label class="check"
+              ><input type="checkbox" v-model="c.fullscreen" />全屏</label
+            >
+            <label
+              class="check"
+              title="仅在已点击激活的桌面同步新复制的纯文本，最多 1 MiB"
+              ><input
+                type="checkbox"
+                v-model="c.clipboard"
+              />同步文本剪贴板</label
+            >
+          </div>
+          <SelectMenu
+            label="系统快捷键"
+            v-model="c.systemKeys"
+            :options="[
+              { value: 'remote', label: '发送到远程桌面' },
+              { value: 'local', label: '保留在本机' },
+              { value: 'fullscreen', label: '仅全屏时发送到远程桌面' },
+            ]"
+          />
           <label
             >密码<input
               v-model="secret"

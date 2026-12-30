@@ -16,6 +16,8 @@ export type Config =
       user: string;
       resolution: string;
       fullscreen: boolean;
+      clipboard: boolean;
+      systemKeys: "remote" | "local" | "fullscreen";
     } & Network)
   | {
       kind: "Serial";
@@ -55,6 +57,8 @@ export function defaults(kind: Kind, folder: number): Profile {
       user: "",
       resolution: "auto",
       fullscreen: false,
+      clipboard: false,
+      systemKeys: "remote",
     },
     Serial: {
       kind: "Serial",

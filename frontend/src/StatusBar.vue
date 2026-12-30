@@ -38,7 +38,49 @@ function edit(i: number) {
     <div class="status">{{ status }}</div>
     <span class="kind">{{ tab.profile.config.kind }}</span>
     <span class="endpoint">{{ endpoint }}</span>
-    <em v-if="desktop" role="status">{{ toast || "远程桌面" }}</em>
+    <template v-if="desktop">
+      <em
+        role="status"
+        class="rdp-info"
+        :title="tab.rdp.info?.dynamic ? '支持动态分辨率' : '等比缩放'"
+        >{{
+          toast ||
+          tab.rdp.info?.phase ||
+          tab.rdp.info?.input ||
+          (state.status === "已连接" ? "点击画面接管输入" : "远程桌面")
+        }}</em
+      >
+      <template
+        v-if="state.status === '已连接' && tab.profile.config.kind === 'RDP'"
+      >
+        <button
+          title="释放键鼠 · Ctrl+Alt+Shift+F12"
+          @click="tab.rdp.action('release')"
+        >
+          释放输入
+        </button>
+        <button
+          title="发送 Windows 键。Win+L 等系统保留组合可能由本机处理"
+          @click="tab.rdp.action('win')"
+        >
+          发送 Win
+        </button>
+        <button
+          title="向当前远程桌面发送 Ctrl+Alt+Del"
+          @click="tab.rdp.action('sas')"
+        >
+          Ctrl+Alt+Del
+        </button>
+        <button
+          @click="
+            tab.profile.config.fullscreen = !tab.profile.config.fullscreen;
+            tab.rdp.update();
+          "
+        >
+          {{ tab.profile.config.fullscreen ? "退出全屏" : "全屏" }}
+        </button>
+      </template>
+    </template>
     <template v-else>
       <div
         class="commands"
@@ -91,6 +133,12 @@ function edit(i: number) {
   </footer>
 </template>
 <style scoped>
+footer.statusbar .rdp-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .logging {
   color: var(--accent);
   flex: none;

@@ -31,6 +31,8 @@ fn saved_credentials_follow_the_login_and_are_never_serialized() {
             user: "operator".into(),
             resolution: "auto".into(),
             fullscreen: false,
+            clipboard: false,
+            system_keys: Default::default(),
         },
     ] {
         let profile = Profile {
@@ -73,13 +75,38 @@ fn saved_credentials_follow_the_login_and_are_never_serialized() {
         if let Config::RDP {
             resolution,
             fullscreen,
+            clipboard,
+            system_keys,
             ..
         } = &mut p.config
         {
             *resolution = "1920x1080".into();
             *fullscreen = true;
+            *clipboard = true;
+            *system_keys = SystemKeys::Local;
         }
         let mut p = store.save(p).unwrap();
+        if matches!(p.config, Config::RDP { .. }) {
+            let snapshot = serde_json::to_value(store.catalog().unwrap()).unwrap();
+            assert_eq!(
+                snapshot["profiles"][0]["config"],
+                serde_json::to_value(&p.config).unwrap()
+            );
+            let db = rusqlite::Connection::open(&store.0).unwrap();
+            let raw: String = db
+                .query_row("SELECT options FROM profiles WHERE id=?", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert!(!raw.contains("clipboard") && !raw.contains("systemKeys"));
+            db.execute(
+                "UPDATE profiles SET options=? WHERE id=?",
+                rusqlite::params![raw, id],
+            )
+            .unwrap();
+            let snapshot = serde_json::to_value(store.catalog().unwrap()).unwrap();
+            assert_eq!(snapshot["profiles"][0]["config"]["clipboard"], false);
+        }
         assert!(store.login_secret(&p.config, None, login(1)).is_err());
         assert_eq!(
             store.login_secret(&p.config, None, login(2)).unwrap(),

@@ -147,6 +147,20 @@ it("supports full-screen RDP", async () => {
   expect(w.get(".location").element.disabled).toBe(true);
   expect(w.get("input[data-secret]").element.type).toBe("text");
 });
+it("defaults to remote system keys and opt-in RDP text sharing", async () => {
+  const { w, submit } = form("RDP");
+  const clipboard = w.findAll("input[type=checkbox]")[1];
+  expect((clipboard.element as HTMLInputElement).checked).toBe(false);
+  expect(w.text()).toContain("发送到远程桌面");
+  await clipboard.setValue(true);
+  await w.findAll(".location")[1].trigger("click");
+  await w.get('[data-value="fullscreen"]').trigger("click");
+  await w.get("form").trigger("submit");
+  expect(submit.mock.calls[0][0].config).toMatchObject({
+    clipboard: true,
+    systemKeys: "fullscreen",
+  });
+});
 it("offers COM1 through COM10 without a refresh button or attached devices", async () => {
   vi.mocked(invoke)
     .mockResolvedValueOnce([])

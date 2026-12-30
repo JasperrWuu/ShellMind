@@ -1,300 +1,205 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { desktop } from "../src/rdp";
 
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn().mockResolvedValue(1),
-}));
-
+vi.mock("@tauri-apps/api/core", () => ({ Channel: class {}, invoke: vi.fn() }));
+const ipc = vi.mocked(invoke);
 const config = {
+  port: 3389,
+  fullscreen: false,
+  systemKeys: "remote",
+  resolution: "auto",
+  clipboard: false,
   kind: "RDP",
   host: "local",
-  port: 3389,
   user: "user",
-  resolution: "auto",
-  fullscreen: false,
 } as const;
-
-it("serializes resize bursts with polling, skips hidden layout and stops after disconnect", async () => {
-  vi.useFakeTimers();
-  vi.mocked(invoke).mockClear();
-  const host = document.createElement("div");
-  const measure = vi.fn(() => new DOMRect(0, 0, 800, 600));
-  host.getBoundingClientRect = measure;
-  const rdp = desktop(host, 8),
-    status = vi.fn();
-  try {
-    await rdp.start(1, config, null, status);
-    expect(invoke).toHaveBeenCalledTimes(1);
-    let finish!: (value: number) => void;
-    vi.mocked(invoke).mockReturnValueOnce(
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-    );
-    await vi.advanceTimersByTimeAsync(400);
-    for (let size = 801; size <= 900; size++) {
-      measure.mockReturnValue(new DOMRect(0, 0, size, 600));
-      rdp.update();
+const rect = [0, 78, 800, 600];
+const target = [7, 1];
+let host: HTMLDivElement;
+let d: ReturnType<typeof desktop>;
+let status = vi.fn();
+function channel() {
+  return (
+    ipc.mock.calls.find(([cmd]) => cmd === "rdp_open")![1] as {
+      channel: { onmessage: (event: unknown) => void };
     }
-    rdp.cover(true);
-    expect(invoke).toHaveBeenCalledTimes(2);
-    measure.mockClear();
-    finish(1);
-    await vi.advanceTimersByTimeAsync(4000);
-    expect(measure).not.toHaveBeenCalled();
-    // Open, initial poll, hide once and two background polls.
-    expect(invoke).toHaveBeenCalledTimes(5);
-    expect(status).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target: [8, 1],
-      rect: [0, 0, 0, 0],
-    });
-    rdp.cover(false);
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target: [8, 1],
-      rect: [0, 0, 900, 600],
-    });
-    vi.mocked(invoke).mockResolvedValueOnce(0);
-    await vi.advanceTimersByTimeAsync(400);
-    expect(invoke).toHaveBeenLastCalledWith("rdp_close", { target: [8, 1] });
-    expect(status).toHaveBeenLastCalledWith(0, "");
-    expect(vi.getTimerCount()).toBe(0);
-  } finally {
-    await rdp.close();
-    vi.useRealTimers();
-  }
-});
-
-it("keeps the RDP pane at full size and only excludes the search results", async () => {
-  let resize!: () => void;
-  const disconnect = vi.fn();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(callback: () => void) {
-        resize = callback;
-      }
-      observe = vi.fn();
-      disconnect = disconnect;
-    },
-  );
-  vi.stubGlobal("devicePixelRatio", 1.5);
-  const host = document.createElement("div");
-  host.getBoundingClientRect = () => new DOMRect(258, 78, 800, 600);
-  const results = document.createElement("div");
-  results.style.borderBottomLeftRadius = "9px";
-  results.getBoundingClientRect = () => new DOMRect(300, 42, 460, 160);
-  const rdp = desktop(host, 9);
-  const rect = [387, 117, 1200, 900];
-  const target = [9, 1];
-  const saved = { id: 52, version: 3 };
-  try {
-    await rdp.start(1, config, null, vi.fn(), saved);
-    expect(invoke).toHaveBeenCalledWith(
-      "rdp_open",
-      expect.objectContaining({ target, rect, secret: null, saved }),
-    );
-    rdp.cover(false, results);
-    await Promise.resolve();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target,
-      rect,
-      clip: [63, -54, 753, 186, 14],
-    });
-    results.getBoundingClientRect = () => new DOMRect(300, 42, 460, 90);
-    resize();
-    await Promise.resolve();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target,
-      rect,
-      clip: [63, -54, 753, 81, 14],
-    });
-    vi.stubGlobal("devicePixelRatio", 1);
-    const add = document.createElement("div");
-    add.style.borderBottomLeftRadius = "9px";
-    add.getBoundingClientRect = () => new DOMRect(842, 84, 210, 174);
-    rdp.cover(false, add);
-    await Promise.resolve();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target,
-      rect: [258, 78, 800, 600],
-      clip: [584, 6, 794, 180, 9],
-    });
-    vi.stubGlobal("devicePixelRatio", 1.5);
-    rdp.cover(false);
-    await Promise.resolve();
-    expect(disconnect).toHaveBeenCalled();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", { target, rect });
-  } finally {
-    await rdp.close();
-    vi.unstubAllGlobals();
-  }
-});
-
-it("shows one frame beneath the entire modal stack and restores live RDP at the latest size", async () => {
+  ).channel;
+}
+function emit(phase: string, generation = 1, detail = "", extra = {}) {
+  channel().onmessage({ target, generation, phase, detail, ...extra });
+}
+beforeEach(() => {
   vi.useFakeTimers();
-  const putImageData = vi.fn();
-  const context = vi
-    .spyOn(HTMLCanvasElement.prototype, "getContext")
-    .mockReturnValue({ putImageData } as unknown as CanvasRenderingContext2D);
-  vi.stubGlobal(
-    "ImageData",
-    class {
-      constructor(
-        public data: Uint8ClampedArray,
-        public width: number,
-        public height: number,
-      ) {}
-    },
-  );
+  ipc.mockReset().mockResolvedValue(undefined);
+  status = vi.fn();
+  host = document.createElement("div");
+  host.getBoundingClientRect = vi.fn(() => new DOMRect(...rect));
+  d = desktop(host, 7);
+});
+afterEach(async () => {
+  await d.close();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+it("rounds physical edges at fractional DPI and passes a saved login by reference", async () => {
   vi.stubGlobal("devicePixelRatio", 1.25);
-  const host = document.createElement("div");
   host.getBoundingClientRect = () => new DOMRect(258, 78, 801.2, 600);
-  const rdp = desktop(host, 10);
-  const status = vi.fn();
-  try {
-    await rdp.start(1, config, null, status);
-    expect(invoke).toHaveBeenLastCalledWith(
-      "rdp_open",
-      expect.objectContaining({
-        rect: [323, 98, 1001, 750],
-        size: [1001, 750],
-      }),
-    );
-    const frame = new ArrayBuffer(20);
-    new Int32Array(frame, 0, 3).set([1, 2, 1]);
-    const pixels = new Uint8ClampedArray(frame, 12);
-    pixels.set([32, 60, 90, 255, 10, 30, 50, 255]);
-    vi.mocked(invoke).mockResolvedValueOnce(frame);
-    rdp.cover(false, "modal");
-    await Promise.resolve();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target: [10, 1],
-      rect: [0, 0, 0, 0],
-      modal: true,
-    });
-    expect(putImageData).toHaveBeenCalledWith(
-      { data: pixels, width: 2, height: 1 },
-      0,
-      0,
-    );
-    const canvas = host.querySelector("canvas");
-    expect(canvas).toBeTruthy();
-    await vi.advanceTimersToNextFrame();
-    expect(invoke).toHaveBeenLastCalledWith(
-      "rdp_view",
-      expect.objectContaining({ modal: true }),
-    );
-    await vi.advanceTimersToNextFrame();
-    await Promise.resolve();
-    expect(status).toHaveBeenCalledWith(1);
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target: [10, 1],
-      rect: [0, 0, 0, 0],
-    });
-    host.getBoundingClientRect = () => new DOMRect(258, 78, 900, 600);
-    rdp.cover(false, "modal");
-    await vi.advanceTimersByTimeAsync(800);
-    expect(host.querySelector("canvas")).toBe(canvas);
-    expect(putImageData).toHaveBeenCalledOnce();
-    rdp.cover(false);
-    await Promise.resolve();
-    expect(host.querySelector("canvas")).toBeNull();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target: [10, 1],
-      rect: [323, 98, 1125, 750],
-    });
-  } finally {
-    await rdp.close();
-    context.mockRestore();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  }
+  const saved = { id: 52, version: 3 };
+  await d.start(1, config, null, status, saved);
+  expect(ipc).toHaveBeenCalledWith(
+    "rdp_open",
+    expect.objectContaining({
+      target,
+      saved,
+      secret: null,
+      rect: [323, 98, 1001, 750],
+      size: [1001, 750],
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(ipc).toHaveBeenCalledTimes(1);
 });
-
-it("ignores a late preview after the dialog closes and keeps polling the live control", async () => {
-  const host = document.createElement("div");
-  host.getBoundingClientRect = () => new DOMRect(0, 78, 800, 600);
-  const rdp = desktop(host, 11);
-  const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext");
-  try {
-    await rdp.start(1, config, null, vi.fn());
-    let finish!: (frame: ArrayBuffer) => void;
-    vi.mocked(invoke).mockReturnValueOnce(
-      new Promise<ArrayBuffer>((resolve) => {
-        finish = resolve;
-      }),
+it("waits for a first frame without stealing focus, drops old generations and stale targets", async () => {
+  await d.start(1, config, null, status);
+  emit("auth", 1, "正在验证");
+  expect(status).toHaveBeenLastCalledWith(2);
+  emit("ready");
+  expect(status).toHaveBeenLastCalledWith(1);
+  emit("retry", 2, "重连");
+  emit("failed", 1, "旧连接");
+  emit("ready", 2, "", { target: [7, 0] });
+  expect(d.info.phase).toBe("重连");
+  expect(status).toHaveBeenCalledTimes(3);
+  emit("ready", 2);
+  expect(ipc).toHaveBeenCalledTimes(1);
+  await d.action("sas");
+  expect(ipc).toHaveBeenLastCalledWith(
+    "rdp_action",
+    expect.objectContaining({ target, action: "sas", generation: 2 }),
+  );
+});
+it("invalidates open immediately and shares repeated close operations", async () => {
+  let finish!: () => void;
+  ipc.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const opening = d.start(1, config, null, status);
+  const closing = d.close();
+  expect(d.close()).toBe(closing);
+  finish();
+  await Promise.all([opening, closing]);
+  emit("ready");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(status).not.toHaveBeenCalled();
+  expect(ipc).toHaveBeenCalledTimes(2);
+  expect(ipc).toHaveBeenLastCalledWith("rdp_close", { target });
+  expect(vi.getTimerCount()).toBe(0);
+});
+it("coalesces resize bursts while IPC is busy and never measures hidden tabs", async () => {
+  await d.start(1, config, null, status);
+  let finish!: () => void;
+  ipc.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  for (let width = 801; width <= 900; width++) {
+    vi.mocked(host.getBoundingClientRect).mockReturnValue(
+      new DOMRect(0, 78, width, 600),
     );
-    rdp.cover(false, "modal");
-    rdp.cover(false);
-    finish(new Int32Array([1, 1, 1, -1]).buffer);
-    await Promise.resolve();
-    expect(context).not.toHaveBeenCalled();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target: [11, 1],
-      rect: [0, 78, 800, 600],
-    });
-  } finally {
-    context.mockRestore();
-    await rdp.close();
+    d.update();
   }
+  d.cover(true);
+  expect(ipc).toHaveBeenCalledTimes(2);
+  vi.mocked(host.getBoundingClientRect).mockClear();
+  finish();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(host.getBoundingClientRect).not.toHaveBeenCalled();
+  expect(ipc).toHaveBeenCalledTimes(3);
+  expect(ipc).toHaveBeenLastCalledWith(
+    "rdp_view",
+    expect.objectContaining({ target, rect: [0, 0, 0, 0], blocked: true }),
+  );
+  d.cover(false);
+  expect(ipc).toHaveBeenLastCalledWith("rdp_view", {
+    target,
+    rect: [0, 78, 900, 600],
+    blocked: false,
+    fullscreen: false,
+  });
 });
-it("restores keyboard focus only on an explicit request for a visible, uncovered desktop", async () => {
-  vi.mocked(invoke).mockClear();
-  const host = document.createElement("div");
-  host.getBoundingClientRect = () => new DOMRect(0, 78, 800, 600);
-  const d = desktop(host, 14);
-  try {
-    await d.start(1, config, null, vi.fn());
-    d.focus();
-    await Promise.resolve();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target: [14, 1],
-      rect: [0, 78, 800, 600],
-      focus: true,
-    });
-    d.cover(true);
-    await Promise.resolve();
-    d.focus();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target: [14, 1],
-      rect: [0, 0, 0, 0],
-    });
-    d.cover(false);
-    await Promise.resolve();
-    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
-      target: [14, 1],
-      rect: [0, 78, 800, 600],
-    });
-  } finally {
-    await d.close();
-  }
+it("blocks input behind local overlays and restores without fetching a frame or refocusing", async () => {
+  await d.start(1, config, null, status);
+  d.cover(false, document.createElement("div"));
+  await Promise.resolve();
+  d.cover(false, "modal");
+  await Promise.resolve();
+  expect(ipc).toHaveBeenLastCalledWith("rdp_view", {
+    target,
+    rect: [0, 0, 0, 0],
+    blocked: true,
+    fullscreen: false,
+  });
+  expect(host.querySelector("canvas")).toBeNull();
+  d.cover(false);
+  expect(ipc).toHaveBeenLastCalledWith("rdp_view", {
+    target,
+    rect,
+    blocked: false,
+    fullscreen: false,
+  });
 });
-it("cancels a pending modal paint when dismissed before the second frame", async () => {
-  vi.useFakeTimers();
-  vi.mocked(invoke).mockClear();
-  const host = document.createElement("div");
-  host.getBoundingClientRect = () => new DOMRect(0, 78, 800, 600);
-  const d = desktop(host, 15);
-  try {
-    await d.start(1, config, null, vi.fn());
-    d.cover(false, "modal");
-    await Promise.resolve();
-    await vi.advanceTimersToNextFrame();
-    d.focus();
-    d.cover(false);
-    await vi.advanceTimersByTimeAsync(70);
-    const calls = vi
-      .mocked(invoke)
-      .mock.calls.filter(([cmd]) => cmd === "rdp_view");
-    expect(calls).toEqual([
-      ["rdp_view", { target: [15, 1], rect: [0, 0, 0, 0], modal: true }],
-      ["rdp_view", { target: [15, 1], rect: [0, 78, 800, 600] }],
-    ]);
-  } finally {
-    await d.close();
-    vi.useRealTimers();
-  }
+it("keeps the desktop visible around a menu at fractional DPI and dismisses locally", async () => {
+  vi.stubGlobal("devicePixelRatio", 1.5);
+  host.getBoundingClientRect = () => new DOMRect(258, 78, 800, 600);
+  const menu = document.createElement("div");
+  menu.style.borderBottomLeftRadius = "9px";
+  menu.getBoundingClientRect = () => new DOMRect(300, 42, 460, 160);
+  const dismiss = vi.fn();
+  host.addEventListener("rdp-dismiss", dismiss);
+  await d.start(1, config, null, status);
+  d.cover(false, menu);
+  await Promise.resolve();
+  expect(ipc).toHaveBeenLastCalledWith("rdp_view", {
+    target,
+    rect: [387, 117, 1200, 900],
+    blocked: false,
+    fullscreen: false,
+    clip: [63, -54, 753, 186, 14],
+  });
+  emit("dismiss");
+  expect(dismiss).toHaveBeenCalledOnce();
+  expect(status).not.toHaveBeenCalled();
+});
+it("binds explicit certificate decisions to the reported fingerprint and generation", async () => {
+  await d.start(1, config, null, status);
+  emit("certificate", 2, "证书不受信任", { fingerprint: "AB" });
+  expect(status).toHaveBeenLastCalledWith(2, "证书不受信任", "AB");
+  await d.action("trust", "AB");
+  expect(ipc).toHaveBeenLastCalledWith("rdp_action", {
+    target,
+    generation: 2,
+    action: "trust",
+    fingerprint: "AB",
+  });
+  emit("failed", 2, "验证失败");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(status).toHaveBeenLastCalledWith(0, "验证失败");
+  expect(vi.getTimerCount()).toBe(0);
+});
+it("ignores a previous channel after a manual reconnect", async () => {
+  await d.start(1, config, null, status);
+  const old = channel();
+  await d.close();
+  await d.start(2, config, null, status);
+  old.onmessage({ target, generation: 9, phase: "closed" });
+  expect(status).not.toHaveBeenCalled();
+  expect(ipc).toHaveBeenLastCalledWith(
+    "rdp_open",
+    expect.objectContaining({ target: [7, 2] }),
+  );
 });

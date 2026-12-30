@@ -19,7 +19,7 @@ flowchart TD
     Driver --> IO["ConPTY / SSH / Telnet / Serial"]
     API --> Store["配置与信任记录"]
     Driver --> Store
-    Bridge --> RDP["Windows 内嵌远程桌面控件"]
+    Bridge --> RDP["Rust · IronRDP · Win32 子窗口"]
 ```
 
 箭头表示调用或依赖。桌面入口为核心注入输出通道和视图快照接口的实现，测试注入替身。事件和字节可沿相反方向返回。依赖关系不能反转成核心主动引用 Tauri 或 Vue。
@@ -85,9 +85,9 @@ ShellMind/
 | SSH · 候选 russh | 主机可信、身份验证成功、远端 PTY 与交互 shell 均成功 | 校验、认证、保活、窗口变化分别测试。不能把 TCP 连通视为已登录 |
 | Telnet · Tokio TCP | 传输已建立，协议处理可用 | 处理跨块 IAC、转义、选项协商与换行，协商支持后再发尺寸。登录结果由用户判断 |
 | Serial · 候选 tokio-serial | 端口打开且参数已应用 | 无远端窗口调整。验证忙、热拔插、流控制和超量输入 |
-| RDP · mstscax.dll | 根据控件连接状态更新图形标签 | 原生控件与 WebView2 同属 Wry 容器。切换标签时隐藏，普通菜单只裁切重叠区域。模态弹窗打开时先取帧并释放输入，保持控件可见，待 WebView2 绘制预览与遮罩后再隐藏原生窗口。关闭后按当前物理像素尺寸恢复控件，重绘完成后移除预览 |
+| RDP · IronRDP | 通过事件报告协商、证书、认证、首帧与重连状态 | 每个会话独立处理协议和解码。UI 线程管理原生子窗口、焦点与鼠标捕获。合并脏矩形和相邻移动事件，保留释放输入的队列容量。普通菜单裁切重叠区域，模态窗口和后台标签隐藏原生画面 |
 
-协议实现只暴露支持的操作。普通读写、取消和关闭共用约定，SSH 信任挑战、串口枚举、RDP 控件管理各自有明确入口。Telnet 协商参考 [RFC 854](https://www.rfc-editor.org/rfc/rfc854)，SSH 接入先验证 [russh 客户端回调](https://docs.rs/russh/latest/russh/client/trait.Handler.html)。
+协议实现只暴露支持的操作。普通读写、取消和关闭共用约定，SSH 信任挑战、串口枚举、RDP 视口与输入管理各自有明确入口。Telnet 协商参考 [RFC 854](https://www.rfc-editor.org/rfc/rfc854)，SSH 接入先验证 [russh 客户端回调](https://docs.rs/russh/latest/russh/client/trait.Handler.html)。
 
 ## 演进边界
 

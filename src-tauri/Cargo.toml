@@ -19,8 +19,18 @@ tauri = "2"
 serde = {version="1",features=["derive"]}
 shellmind-core = {path="../crates/shellmind-core"}
 rfd="0.15"
-windows-sys={ version="0.61", features=["Win32_System_DataExchange","Win32_System_Memory","Win32_System_SystemInformation","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
+windows-sys={ version="0.61", features=["Win32_System_DataExchange","Win32_System_Memory","Win32_System_SystemInformation","Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse","Win32_Graphics_Gdi","Win32_System_LibraryLoader","Win32_System_Threading","Win32_UI_Input_Ime"] }
+ironrdp = { version = "0.19", features = ["connector","graphics","session","input","displaycontrol","dvc","cliprdr","svc"] }
+ironrdp-tokio = { version = "0.14", features = ["reqwest-rustls-ring"] }
+ironrdp-tls = { version = "0.3.2", features = ["rustls-ring"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "net", "sync"] }
+sha2 = "0.10"
+zeroize = "1"
 vte={version="0.15",default-features=false}
 
 [dev-dependencies]
+serde_json = "1"
 tempfile="3"
+ironrdp-server = { version = "0.15", default-features = false, features = ["helper","rustls-ring"] }
+rcgen = "0.14"
+async-trait = "0.1"

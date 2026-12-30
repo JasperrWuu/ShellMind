@@ -16,7 +16,7 @@ ShellMind 是面向网络运维的 Windows 桌面终端。用户可以在多个�
 | SSH | 密码或本地私钥与可选口令。首次连接须通过可信渠道核对完整指纹，主机密钥变更时阻断 |
 | Telnet | 可填用户名、密码，按提示各发送一次，也可在终端手动登录。明文传输，仅在可信环境使用 |
 | Serial | 可选 COM1–COM10 和系统检测到的其他串口，默认 9600 波特，可调整数据位、校验、停止位和流控制 |
-| RDP | 在应用标签中嵌入 Windows 原生远程桌面控件，可切换标签、全屏、断开和重连 |
+| RDP | 标签内远程桌面，支持 NLA、全屏、系统快捷键策略、可选文本剪贴板及断线重连 |
 
 勾选「保存为会话」后选择目录。名称留空时，网络会话使用「主机:端口」，本地终端使用程序名，串口使用 COM 端口名。侧栏只显示名称，悬停可查看地址。点击左下角可筛选文件夹，选择「全部会话」恢复完整目录树。
 
@@ -43,7 +43,7 @@ npm.cmd --prefix frontend run desktop
 
 **一键构建 Windows 发布版**。先退出正在运行的 ShellMind，再双击仓库根目录的 [Build.cmd](Build.cmd)。它会检查工具和前端依赖，必要时运行 `npm ci`，随后构建前端并编译桌面应用。窗口会保留构建结果，失败时请查看上方报错。命令行可用 `.\Build.cmd --no-pause` 跳过最后的按键等待。
 
-构建成功后，可以只复制 `target/release/ShellMind.exe` 到其他目录运行。发布版已嵌入前端资源，无需复制项目、`dist` 或 `.pdb` 文件，也无需安装 Node.js 和 Rust。运行环境为 Windows x64，需有 WebView2 Runtime。使用 RDP 还需要系统远程桌面控件。
+构建成功后，可以只复制 `target/release/ShellMind.exe` 到其他目录运行。发布版已嵌入前端资源，无需复制项目、`dist` 或 `.pdb` 文件，也无需安装 Node.js 和 Rust。运行环境为 Windows x64，需有 WebView2 Runtime。
 
 在同一台电脑上使用同一个 Windows 账户，移动 EXE 后仍可读取原来的会话和外观设置。只复制 EXE 到其他电脑或账户不会带走这些数据。SSH 私钥和自定义起始目录需在原路径可用，建议使用绝对路径。
 
@@ -56,7 +56,11 @@ cargo build --release --locked --features custom-protocol
 
 ShellMind 先检查 `%ProgramFiles%\PowerShell\7\pwsh.exe`，再检查 PATH 中的绝对目录。程序不附带 PowerShell 运行时。可用 `$PSVersionTable.PSVersion` 查看当前版本。PowerShell 的命令、参数、字符串、错误和目录颜色会跟随终端配色，切换方案无需重连。
 
-RDP 连接成功、切回标签或关闭弹窗时，前台的远程画面恢复键盘焦点。切换焦点时，控件会校正远端左右 Win 键的状态，避免松键事件丢失。使用远程画面时，Win+R 等组合键交给远程桌面处理。Windows 保留本地的 Ctrl+Alt+Delete，操作远程安全界面请用 [Ctrl+Alt+End](https://learn.microsoft.com/en-us/windows/win32/termserv/imsrdpclientadvancedsettings-interface)。打开新建连接或设置时，背景会变暗，远程画面停在打开弹窗时的那一帧。连接保持在线，关闭弹窗后恢复实时画面和输入。
+RDP 要求服务器支持 NLA。证书验证失败时，请通过可信渠道核对 SHA-256 指纹，再选择仅本次信任。出现首帧后点击远程画面接管输入。切走标签、失焦、打开菜单或弹窗时释放按键和鼠标，回来后需再次点击。也可按 `Ctrl+Alt+Shift+F12` 或点击底栏「释放输入」回到本机。
+
+系统快捷键默认发往已接管的远程桌面，可改为留在本机或仅全屏时转发。部分系统保留键可能仍由本机处理。底栏可单独发送 Win 或远程 Ctrl+Alt+Del。中文输入使用远端输入法。启用「同步文本剪贴板」后仅在前台接管期间同步纯文本，单次最多 1 MiB，请留意剪贴板中的敏感内容。
+
+跟随窗口时，调整结束 200 毫秒后请求最新尺寸。固定分辨率或服务器不支持时等比缩放。网络中断按 1、2、4、8、16 秒退避重试，期间可取消。证书拒绝和认证失败时停止连接。
 
 退格键在本地终端、SSH 下默认发送 DEL，在 Telnet、串口下发送 BS。设备使用另一种约定时按 Shift+Backspace。
 
@@ -89,7 +93,7 @@ RDP 连接成功、切回标签或关闭弹窗时，前台的远程画面恢复�
 
 在「字体与间距」搜索本机字体，调整字重、字号、行距、字距和终端留白。「游标」支持块、竖线和下划线，闪烁周期越短，闪烁越快。文字高亮作用于本地终端、SSH、Telnet 和串口的显示，不改动复制内容或 RDP 画面。
 
-Windows 构建使用 MSVC C++17 和 Windows SDK。内嵌桌面使用系统 mstscax.dll 和 atl.dll。在交互式 Windows 桌面运行 `cargo test -p shellmind-app create_and_release_control -- --ignored` 可离线验证控件。
+Windows 构建使用 MSVC C++17 和 Windows SDK。RDP 由 Rust 和 IronRDP 实现，原生子窗口使用 GDI 绘制。在交互式 Windows 桌面运行 `cargo test --locked -p shellmind-app rdp -- --include-ignored` 可执行回环与原生窗口测试。详见 [RDP 验收记录](docs/rdp-acceptance.md)。
 
 运行 `cargo test --workspace --locked` 测试本地终端、回环 SSH/Telnet、串口枚举、RDP 参数与 SQLite。运行 `npm.cmd --prefix frontend test` 检查连接表单、快捷键、分区与输入。验证范围见[开发与验收](docs/delivery.md)。开发依据包括[外观规范](DESIGN.md)、[离线图册](ShellMind-MVP/index.html)及以下六份专题文档。
 

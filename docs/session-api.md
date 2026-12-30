@@ -21,7 +21,7 @@
 | 操作 | 输入与结果 | 关键约束 |
 | --- | --- | --- |
 | `list_sessions / describe` | 可见摘要列表或指定 SessionId 的当前状态 | 不返回凭据。会话查询不依赖标签是否在前台 |
-| `open` | 已保存的 ProfileId 或新参数、保存选项、一次性凭据、初始尺寸、输出接收端 → 已存在或新建 | 已存在只聚焦。新建成功返回 SessionId 和 Target。图形会话由 `rdp_open` 创建，以会话号和尝试号定位。使用 `rdp_view` 同步视口和查询状态，使用 `rdp_close` 释放 |
+| `open` | 已保存的 ProfileId 或新参数、保存选项、一次性凭据、初始尺寸、输出接收端 → 已存在或新建 | 已存在只聚焦。新建成功返回 SessionId 和 Target。图形会话由 `rdp_open` 创建，以会话号和尝试号定位。通过 Channel 接收带重连代次的状态事件，使用 `rdp_view` 同步视口和遮挡，`rdp_action` 按代次答复证书挑战、释放输入或发送指定组合键，使用 `rdp_close` 释放 |
 | `answer_trust` | Target、challengeId、用户决定 → 接受或失效 | 挑战绑定待核对密钥，前端不回传替代密钥。只允许回答一次 |
 | `cancel_connect` | Target → 已取消或状态已变化 | 仅建连阶段。若同时已上线，刷新状态，不能把取消自动升级成断开 |
 | `retry` | SessionId、预期 revision、可选修改、一次性凭据、新接收端和尺寸 → 新 Target | 共用失败重试与手动重连路径。上一轮已收尾才可发起，参数变化重新核对目标 |

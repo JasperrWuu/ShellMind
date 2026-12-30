@@ -132,6 +132,7 @@ export function invalid(key: string, scope: Scope) {
       "Alt+F4",
       "Alt+Tab",
       "Ctrl+Alt+Delete",
+      "Ctrl+Alt+Shift+F12",
       "F11",
       "Ctrl+C",
       "Ctrl+Shift",

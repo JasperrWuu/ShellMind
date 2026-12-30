@@ -220,6 +220,7 @@ fn main() {
             choose_key,
             rdp::rdp_open,
             rdp::rdp_view,
+            rdp::rdp_action,
             rdp::rdp_close
         ])
         .build(tauri::generate_context!())

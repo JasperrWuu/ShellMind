@@ -28,9 +28,20 @@ const timeout = computed(() => state.error.endsWith("连接超时"));
     tabindex="-1"
     @keydown="menuKeys"
     role="dialog"
-    aria-label="首次连接此主机"
+    :aria-label="
+      state.challenge.certificateError ? '验证远程桌面证书' : '首次连接此主机'
+    "
   >
-    <h2><Icon name="ShieldQuestionMark" />首次连接此主机</h2>
+    <h2>
+      <Icon name="ShieldQuestionMark" />{{
+        state.challenge.certificateError
+          ? "远程桌面证书验证失败"
+          : "首次连接此主机"
+      }}
+    </h2>
+    <p v-if="state.challenge.certificateError" class="cert-error">
+      {{ state.challenge.certificateError }}
+    </p>
     <p>请通过可信渠道核对指纹，确认无误后再继续。</p>
     <div class="identity">
       {{ endpoint }}<span>{{ state.challenge.algorithm }}</span>
@@ -50,7 +61,9 @@ const timeout = computed(() => state.error.endsWith("连接超时"));
         取消
       </button>
       <button class="primary" @click="tab.answer(state.challenge, true)">
-        信任并连接
+        {{
+          state.challenge.certificateError ? "仅本次信任并连接" : "信任并连接"
+        }}
       </button>
     </div>
   </div>
@@ -88,7 +101,14 @@ const timeout = computed(() => state.error.endsWith("连接超时"));
       "
     />
     <div class="summary">
-      <strong v-if="waiting">正在连接 {{ tab.label }}</strong>
+      <strong v-if="waiting"
+        >{{
+          tab.profile.config.kind === "RDP"
+            ? tab.rdp.info.phase || "正在连接"
+            : "正在连接"
+        }}
+        {{ tab.label }}</strong
+      >
       <strong v-else-if="state.status === '连接失败'">{{
         timeout ? "连接超时" : "连接失败"
       }}</strong>
@@ -160,6 +180,7 @@ const timeout = computed(() => state.error.endsWith("连接超时"));
   padding: 5px 6px 5px 12px;
 }
 .fingerprint code {
+  overflow-wrap: anywhere;
   font-family: Consolas, monospace;
   user-select: text;
   flex: 1;
@@ -169,6 +190,8 @@ const timeout = computed(() => state.error.endsWith("连接超时"));
   color: var(--muted);
 }
 .trust {
+  max-width: 95%;
+  overflow-wrap: anywhere;
   width: 556px;
   max-height: 95%;
   overflow: auto;
