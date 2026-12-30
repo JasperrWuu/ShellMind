@@ -316,28 +316,6 @@ article footer > span {
 em {
   font-style: normal;
 }
-.welcome {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 4px;
-}
-.welcome button {
-  width: min(216px, 90%);
-  height: 40px;
-  border-radius: 7px;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 500;
-}
-.welcome button:is(:hover, :focus-visible) {
-  color: var(--accent);
-}
-.welcome button:active:enabled {
-  background: var(--selected);
-}
 button.primary {
   height: 34px;
   border: 0;

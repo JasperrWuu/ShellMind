@@ -7,7 +7,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { desktop } from "../src/rdp";
 import { defaults } from "../src/connections";
-import { restoreAppearance } from "../src/appearance";
+import { prefs, restoreAppearance } from "../src/appearance";
 import config from "../../src-tauri/tauri.conf.json";
 
 vi.mock("@tauri-apps/api/app", () => ({
@@ -788,19 +788,25 @@ async function connectedTabs(count: number) {
   return w;
 }
 
-it("opens all five forms directly from a text-only start page and retains the new connection shortcut", async () => {
+it("opens each form from the start page and retains the new connection shortcut", async () => {
   const w = await connectedTabs(0);
   try {
     const list = w.get(".welcome");
-    expect(list.find("h1,svg,img,i").exists()).toBe(false);
+    expect(list.get("h1").text()).toBe("新建会话");
+    expect(list.find(".open-saved").exists()).toBe(false);
     const rows = list.findAll("button");
-    expect(rows.map((b) => b.text())).toEqual([
+    const icons = rows.map((row) => row.get(".entry-icon svg").html());
+    expect(new Set(icons).size).toBe(5);
+    expect(rows.map((b) => b.get("span").text())).toEqual([
       "本地终端",
       "SSH 连接",
       "Telnet 连接",
-      "RDP 连接",
+      "RDP 远程桌面",
       "串口连接",
     ]);
+    expect(rows[0].get("kbd").text()).toBe("Ctrl + Shift + T");
+    expect(rows[1].find("kbd").exists()).toBe(false);
+    expect(rows[1].find(".arrow").exists()).toBe(true);
     rows[0].element.focus();
     await rows[0].trigger("keydown", { key: "ArrowUp" });
     expect(document.activeElement).toBe(rows[4].element);
@@ -824,6 +830,38 @@ it("opens all five forms directly from a text-only start page and retains the ne
     expect(w.findAll(".context button")).toHaveLength(5);
     expect(w.find(".connect").exists()).toBe(false);
   } finally {
+    w.unmount();
+  }
+});
+
+it("reflects shortcut changes and offers search when saved sessions exist", async () => {
+  const previous = prefs.bindings;
+  vi.mocked(invoke).mockResolvedValueOnce({
+    folders: [[1, 0, "Sessions"]],
+    profiles: [{ ...defaults("SSH", 1), id: 7, name: "Router" }],
+  });
+  const w = await connectedTabs(0);
+  try {
+    prefs.bindings = {
+      ...previous,
+      Terminal: "",
+      SSH: "Ctrl+Alt+S",
+      find: "Ctrl+K",
+    };
+    await flushPromises();
+    const rows = w.findAll(".welcome button");
+    expect(rows[0].find("kbd").exists()).toBe(false);
+    expect(rows[1].get("kbd").text()).toBe("Ctrl + Alt + S");
+    expect(rows[1].find(".arrow").exists()).toBe(false);
+    const saved = w.get(".welcome .open-saved");
+    expect(saved.find(".entry-icon svg").exists()).toBe(true);
+    expect(saved.get("kbd").text()).toBe("Ctrl + K");
+    await saved.trigger("click");
+    await flushPromises();
+    expect(document.activeElement).toBe(w.get(".search input").element);
+    expect(w.get(".results").text()).toContain("Router");
+  } finally {
+    prefs.bindings = previous;
     w.unmount();
   }
 });

@@ -22,6 +22,7 @@ import { workspace, textTab } from "./workspace";
 import { boxStyle, full } from "./layout";
 import { useInput } from "./input";
 import StatusBar from "./StatusBar.vue";
+import StartPage from "./StartPage.vue";
 import { cardKeys, cycle, menuKeys, openCard } from "./cardKeys";
 import QuickDialog from "./QuickDialog.vue";
 import { chord, display, matchKey } from "./keys";
@@ -44,13 +45,6 @@ const win = getCurrentWindow();
 const protocolIcon = Object.fromEntries(
   protocols.map(([icon, name]) => [name, icon]),
 );
-const connectionLabels: Record<Kind, string> = {
-  Terminal: "本地终端",
-  SSH: "SSH 连接",
-  Telnet: "Telnet 连接",
-  RDP: "RDP 连接",
-  Serial: "串口连接",
-};
 function attach(el: unknown, t: Session) {
   if (el instanceof HTMLElement && !el.firstChild) el.append(t.host);
 }
@@ -1311,23 +1305,11 @@ function shortcut(e: KeyboardEvent) {
             <Icon name="Plus" />
           </button>
         </nav>
-        <div
+        <StartPage
           v-if="!current"
-          class="welcome"
-          role="group"
-          aria-label="新建连接"
-          @keydown.up="cycle($event, $event.currentTarget as HTMLElement)"
-          @keydown.down="cycle($event, $event.currentTarget as HTMLElement)"
-        >
-          <button
-            v-for="[, name] in protocols"
-            :key="name"
-            :title="bindings[name] ? display(bindings[name]) : undefined"
-            @click="connect(name)"
-          >
-            {{ connectionLabels[name] }}
-          </button>
-        </div>
+          :has-saved="catalog.profiles.length > 0"
+          @action="runAction"
+        />
 
         <div class="stage" v-show="current" ref="stage">
           <div
