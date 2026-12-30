@@ -22,6 +22,7 @@ import { workspace, textTab } from "./workspace";
 import { boxStyle, full } from "./layout";
 import { useInput } from "./input";
 import StatusBar from "./StatusBar.vue";
+import { cardKeys } from "./cardKeys";
 import QuickDialog from "./QuickDialog.vue";
 import { chord, display, matchKey } from "./keys";
 import { flushAppearance, prefs, defaults as defaultLook } from "./appearance";
@@ -252,21 +253,22 @@ function editFolder(
     nextTick(() => dialog.value?.querySelector("input")?.select());
 }
 const selection = ref("");
-function allowPaste(text: string) {
-  // Keep ordinary tabs, but reject terminal control codes and line separators.
-  if (!/[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]/.test(text)) return true;
-  showError("当前版本仅允许粘贴单行纯文本。");
-  return false;
-}
 function checkPaste(e: ClipboardEvent) {
-  if ((e.target as HTMLElement).closest(".screen") && e.clipboardData) {
-    const text = e.clipboardData.getData("text");
-    const ok = allowPaste(text);
-    if (ok && !synced.value && !running.value) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (ok && current.value && current.value.host.contains(e.target as Node))
-      paste(current.value, text);
+  const t = current.value;
+  if (!t || !e.clipboardData || !t.host.contains(e.target as Node)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  paste(t, e.clipboardData.getData("text"));
+}
+async function toggleLog(t: Session) {
+  menu.value = "";
+  if (t === current.value) t.focus();
+  try {
+    const path = await t.toggleLog();
+    if (path !== undefined)
+      notify(path ? "日志记录已开启 · " + path : "已停止手动日志记录");
+  } catch (e) {
+    notify(String(e));
   }
 }
 function terminalMenu(e: MouseEvent, t: Session) {
@@ -284,7 +286,7 @@ async function terminalAction(action: "copy" | "paste" | "all", t: Session) {
   const attempt = t.attempt(),
     targets = recipients();
   try {
-    const value = await navigator.clipboard.readText();
+    const value = await invoke<string>("clipboard_text");
     if (
       current.value !== t ||
       attempt !== t.attempt() ||
@@ -298,7 +300,7 @@ async function terminalAction(action: "copy" | "paste" | "all", t: Session) {
       settings.value
     )
       return;
-    if (value && allowPaste(value)) paste(t, value);
+    if (value) paste(t, value);
   } catch {
     notify("剪贴板不可用");
   }
@@ -399,7 +401,6 @@ const {
 const {
   synced,
   recipients,
-  review,
   running,
   paused,
   toggle: toggleSync,
@@ -409,7 +410,6 @@ const {
   failed,
   paste,
   request,
-  execute,
 } = useInput(current, visible, notify);
 const settings = ref(false);
 const editingSlot = ref<number>(),
@@ -422,9 +422,7 @@ const searching = ref(false),
 const bindings = computed(() => prefs.bindings);
 const hint = (title: string, id: string) =>
   title + (bindings.value[id] ? " · " + display(bindings.value[id]) : "");
-const hasQuick = computed(
-  () => editingSlot.value !== undefined || !!review.value,
-);
+const hasQuick = computed(() => editingSlot.value !== undefined);
 function editSlot(t: Session, slot: number) {
   if (current.value !== t) select(t);
   menu.value = "";
@@ -432,18 +430,12 @@ function editSlot(t: Session, slot: number) {
 }
 function closeQuick() {
   editingSlot.value = undefined;
-  review.value = undefined;
-  current.value?.focus();
-}
-function runReviewed() {
-  const plan = review.value;
-  if (plan) void execute(plan);
   current.value?.focus();
 }
 function clickCommand(t: Session, slot: number) {
   if (t !== current.value) return;
   request(t, slot);
-  if (!review.value) t.focus();
+  t.focus();
 }
 function choosePane(t: Session) {
   if (t !== current.value) {
@@ -689,6 +681,16 @@ function hotkey(e: KeyboardEvent) {
     split.value && inText,
   );
   if (menu.value && action !== "find") return;
+  // Preserve explicit user bindings. With the default shortcut, accept the
+  // standard Windows paste key before xterm translates it to a control byte.
+  if (
+    !action &&
+    terminal &&
+    inText &&
+    key === "Ctrl+V" &&
+    prefs.bindings.paste === "Ctrl+Shift+V"
+  )
+    action = "paste";
   if (key === "F11" && t?.profile.config.kind === "RDP") action = "fullscreen";
   if (slot >= 0 && inText && prefs.commands[slot]) action = "quick";
   if (!action) return;
@@ -738,7 +740,9 @@ function show(action: string, t?: Session) {
 
   if (!dialog.value?.open) dialog.value?.showModal();
   nextTick(() =>
-    dialog.value?.querySelector<HTMLButtonElement>(".cancel")?.focus(),
+    dialog.value
+      ?.querySelector<HTMLButtonElement>(".primary:enabled, .cancel:only-child")
+      ?.focus(),
   );
 }
 function dismiss() {
@@ -1318,7 +1322,6 @@ function shortcut(e: KeyboardEvent) {
             <StatusBar
               :tab="t"
               :toast="toast"
-              :active="current === t"
               :sync="synced"
               @edit="editSlot(t, $event)"
               @run="clickCommand(t, $event)"
@@ -1393,6 +1396,15 @@ function shortcut(e: KeyboardEvent) {
         ><button @click="runAction('search', chosen)">
           <Icon name="Search" />查找<kbd>{{ display(bindings.search) }}</kbd>
         </button>
+        <hr />
+        <button
+          :disabled="chosen.state.status !== '已连接' || chosen.state.logBusy"
+          @click="toggleLog(chosen)"
+        >
+          <Icon name="LogFile" />{{
+            chosen.state.logPath ? "停止日志记录" : "日志记录"
+          }}
+        </button>
       </template>
       <template v-else-if="menu === 'library'">
         <button @click="beginFolder(scope)">
@@ -1439,6 +1451,15 @@ function shortcut(e: KeyboardEvent) {
       ><template v-else-if="chosen"
         ><button @click="popup($event)">
           <Icon name="Plus" />新建连接<kbd>{{ display(bindings.new) }}</kbd>
+        </button>
+        <button
+          v-if="textTab(chosen)"
+          :disabled="chosen.state.status !== '已连接' || chosen.state.logBusy"
+          @click="toggleLog(chosen)"
+        >
+          <Icon name="LogFile" />{{
+            chosen.state.logPath ? "停止日志记录" : "日志记录"
+          }}
         </button>
         <template v-if="textTab(chosen) && tabs.filter(textTab).length > 1">
           <button
@@ -1499,11 +1520,9 @@ function shortcut(e: KeyboardEvent) {
       >
     </div>
     <QuickDialog
-      v-if="hasQuick"
+      v-if="editingSlot !== undefined"
       :slot="editingSlot"
-      :plan="review"
       @close="closeQuick"
-      @run="runReviewed"
     />
     <Appearance
       :shortcuts="keyPage"
@@ -1536,6 +1555,7 @@ function shortcut(e: KeyboardEvent) {
     </div>
     <dialog
       ref="dialog"
+      @keydown="cardKeys"
       class="confirmation"
       :class="{
         danger: [

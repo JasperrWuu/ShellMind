@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, watch } from "vue";
-import { doubleClickTime } from "./keys";
+import { computed } from "vue";
 import { prefs } from "./appearance";
 import { address } from "./connections";
 import Icon from "./Icon.vue";
@@ -9,7 +8,6 @@ const props = defineProps<{
   tab: Session;
   toast: string;
   sync: boolean;
-  active: boolean;
 }>();
 const emit = defineEmits<{ edit: [slot: number]; run: [slot: number] }>();
 const slots = computed(() =>
@@ -19,43 +17,7 @@ const endpoint = computed(() => address(props.tab.profile.config));
 const state = props.tab.state;
 const desktop = computed(() => props.tab.profile.config.kind === "RDP");
 const status = computed(() => (state.challenge ? "待验证" : state.status));
-let timer = 0;
-function cancel() {
-  clearTimeout(timer);
-  window.removeEventListener("keydown", cancel, true);
-  window.removeEventListener("pointerdown", cancel, true);
-  window.removeEventListener("blur", cancel);
-}
-onUnmounted(cancel);
-watch(
-  [() => props.active, () => props.sync, () => props.tab.state.status],
-  cancel,
-);
-function click(e: MouseEvent, i: number) {
-  cancel();
-  if (e.detail === 0) return emit("run", i);
-  if (e.detail > 1) return;
-  const attempt = props.tab.attempt(),
-    wasSync = props.sync,
-    c = prefs.commands[i];
-  // Do not send a delayed click after the user starts another interaction.
-  window.addEventListener("keydown", cancel, true);
-  window.addEventListener("pointerdown", cancel, true);
-  window.addEventListener("blur", cancel);
-  timer = window.setTimeout(() => {
-    cancel();
-    if (
-      props.active &&
-      wasSync === props.sync &&
-      attempt === props.tab.attempt() &&
-      prefs.commands[i] === c &&
-      !document.querySelector("dialog[open]")
-    )
-      emit("run", i);
-  }, doubleClickTime);
-}
 function edit(i: number) {
-  cancel();
   if (!desktop.value) emit("edit", i);
 }
 </script>
@@ -94,11 +56,11 @@ function edit(i: number) {
             ' · ' +
             c.name +
             '\n' +
-            c.text +
-            '\n双击编辑'
+            (c.description || c.text) +
+            '\n右击编辑'
           "
-          @click="click($event, c.i)"
-          @dblclick.stop="edit(c.i)"
+          @click="$event.detail < 2 && emit('run', c.i)"
+          @dblclick.stop
           @contextmenu.stop.prevent="edit(c.i)"
         >
           <kbd>{{ (c.i + 1) % 10 }}</kbd>
@@ -108,6 +70,13 @@ function edit(i: number) {
       <div class="metrics" v-if="state.cols && state.rows">
         UTF-8 <span>{{ state.cols }} × {{ state.rows }}</span>
       </div>
+      <span
+        class="logging"
+        v-if="state.logPath"
+        :title="'正在记录 · ' + state.logPath"
+        aria-label="正在记录日志"
+        ><Icon name="LogFile"
+      /></span>
       <Icon v-if="sync" name="Broadcast" class="sync-icon" />
       <button
         class="manage"
@@ -122,6 +91,15 @@ function edit(i: number) {
   </footer>
 </template>
 <style scoped>
+.logging {
+  color: var(--accent);
+  flex: none;
+}
+.logging i,
+.logging :deep(svg) {
+  width: 15px;
+  height: 15px;
+}
 footer.statusbar {
   padding: 0 8px 0 14px;
   gap: 9px;

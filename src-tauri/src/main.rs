@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
+mod clipboard;
 mod connections;
+mod logs;
 mod rdp;
 use connections::*;
 use serde::{Deserialize, Serialize};
@@ -12,15 +14,6 @@ use tauri::{
 
 unsafe extern "C" {
     fn sm_window_corners(window: *mut std::ffi::c_void, fullscreen: bool) -> bool;
-}
-
-#[tauri::command]
-fn double_click_time() -> u32 {
-    unsafe extern "system" {
-        fn GetDoubleClickTime() -> u32;
-    }
-    // Respect the user's Windows double-click speed before executing a command.
-    unsafe { GetDoubleClickTime() }
 }
 
 fn update_corners(window: &tauri::Window) {
@@ -50,6 +43,9 @@ enum Control {
         fingerprint: String,
     },
     Ready,
+    LogError {
+        manual: bool,
+    },
     End {
         error: Option<String>,
     },
@@ -57,35 +53,38 @@ enum Control {
 
 // A single channel preserves order across binary output and JSON control events.
 // The first four bytes of a data frame are its little-endian ACK sequence number.
-fn frame(event: Event) -> tauri::Result<InvokeResponseBody> {
+fn frame(event: &Event) -> tauri::Result<InvokeResponseBody> {
     match event {
         Event::Bytes(seq, bytes) => {
             let mut data = Vec::with_capacity(4 + bytes.len());
             data.extend_from_slice(&seq.to_le_bytes());
-            data.extend_from_slice(&bytes);
+            data.extend_from_slice(bytes);
             Ok(InvokeResponseBody::Raw(data))
         }
         Event::Trust(algorithm, fingerprint) => Control::Trust {
-            algorithm,
-            fingerprint,
+            algorithm: algorithm.clone(),
+            fingerprint: fingerprint.clone(),
         }
         .body(),
         Event::Ready => Control::Ready.body(),
-        Event::End(error) => Control::End { error }.body(),
+        Event::End(error) => Control::End {
+            error: error.clone(),
+        }
+        .body(),
     }
 }
 
 #[test]
 fn terminal_channel_preserves_sequence_and_arbitrary_bytes() {
     let bytes: Vec<_> = (0..=255).cycle().take(32768).collect();
-    let InvokeResponseBody::Raw(raw) = frame(Event::Bytes(0x12345678, bytes.clone())).unwrap()
+    let InvokeResponseBody::Raw(raw) = frame(&Event::Bytes(0x12345678, bytes.clone())).unwrap()
     else {
         panic!("terminal output must bypass JSON serialization");
     };
     assert_eq!(&raw[..4], &[0x78, 0x56, 0x34, 0x12]);
     assert_eq!(raw[4..], bytes);
     assert!(
-        matches!(frame(Event::Ready), Ok(InvokeResponseBody::Json(s)) if s == r#"{"type":"ready"}"#)
+        matches!(frame(&Event::Ready), Ok(InvokeResponseBody::Json(s)) if s == r#"{"type":"ready"}"#)
     );
 }
 #[tauri::command]
@@ -99,16 +98,53 @@ async fn open(
     saved: Option<SavedLogin>,
     store: State<'_, Repository>,
     channel: Channel,
+    logs: State<'_, logs::Logs>,
+    name: Option<String>,
 ) -> Result<()> {
     let secret = login_secret(&store, &config, secret, saved).await?;
+    let logs = logs.inner().clone();
+    let key = (target.session, target.attempt);
+    let (name, auto) = logs::device(&config, name.as_deref().unwrap_or(""));
     state.connect(
         target.into(),
         size,
         config,
         secret,
         store.inner().clone(),
-        move |e| frame(e).and_then(|body| channel.send(body)).is_ok(),
+        session_channel(channel, logs, key, (name, auto)),
     )
+}
+
+fn session_channel(
+    channel: Channel,
+    logs: logs::Logs,
+    key: (u32, u32),
+    (name, auto): (String, bool),
+) -> impl Fn(Event) -> bool + Send + Sync + 'static {
+    move |e| {
+        // The IPC frame owns its prefixed buffer. Reuse the original output
+        // allocation for the asynchronous transcript without another copy.
+        let body = frame(&e);
+        match e {
+            Event::Ready => {
+                let errors = channel.clone();
+                logs.begin(
+                    key,
+                    name.clone(),
+                    auto,
+                    Box::new(move |manual| {
+                        let _ = Control::LogError { manual }
+                            .body()
+                            .and_then(|body| errors.send(body));
+                    }),
+                );
+            }
+            Event::Bytes(_, bytes) => logs.data(key, bytes),
+            Event::End(_) => logs.end(key),
+            Event::Trust(..) => {}
+        }
+        body.and_then(|body| channel.send(body)).is_ok()
+    }
 }
 #[tauri::command]
 fn input(state: State<Sessions>, target: Address, seq: u32, bytes: Vec<u8>) -> Result<()> {
@@ -155,6 +191,7 @@ fn main() {
             store
                 .with_store(Store::init)
                 .map_err(std::io::Error::other)?;
+            app.manage(logs::Logs::new(store.clone())?);
             app.manage(store);
             Ok(())
         })
@@ -177,7 +214,8 @@ fn main() {
             relocate_repository,
             ports,
             local_fonts,
-            double_click_time,
+            clipboard::clipboard_text,
+            logs::set_recording,
             choose_key,
             rdp::rdp_open,
             rdp::rdp_view,
@@ -188,7 +226,8 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 rdp::cleanup();
-                app.state::<Sessions>().shutdown()
+                app.state::<Sessions>().shutdown();
+                app.state::<logs::Logs>().shutdown()
             }
         });
 }

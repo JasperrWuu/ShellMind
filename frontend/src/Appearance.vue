@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cardKeys } from "./cardKeys";
 import { onMounted, ref, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import SegmentedControl from "./SegmentedControl.vue";
@@ -92,6 +93,7 @@ onMounted(async () => {
 </script>
 <template>
   <dialog
+    @keydown="cardKeys"
     ref="modal"
     class="appearance"
     :aria-label="keyboard ? '快捷键设置' : '外观设置'"

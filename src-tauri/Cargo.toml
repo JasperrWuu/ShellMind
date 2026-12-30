@@ -19,3 +19,8 @@ tauri = "2"
 serde = {version="1",features=["derive"]}
 shellmind-core = {path="../crates/shellmind-core"}
 rfd="0.15"
+windows-sys={ version="0.61", features=["Win32_System_DataExchange","Win32_System_Memory","Win32_System_SystemInformation"] }
+vte={version="0.15",default-features=false}
+
+[dev-dependencies]
+tempfile="3"

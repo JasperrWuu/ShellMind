@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cardKeys } from "./cardKeys";
 import { invoke } from "@tauri-apps/api/core";
 import { ref, computed, onMounted } from "vue";
 import {
@@ -70,6 +71,11 @@ async function detectPorts() {
 }
 onMounted(() => {
   modal.value?.showModal();
+  modal.value
+    ?.querySelector<HTMLInputElement>(
+      "input[autofocus], input:not([type=checkbox])",
+    )
+    ?.focus();
   detectPorts();
 });
 async function choose() {
@@ -107,7 +113,12 @@ async function submit() {
 }
 </script>
 <template>
-  <dialog ref="modal" @cancel.prevent="cancel" class="connect">
+  <dialog
+    @keydown="cardKeys"
+    ref="modal"
+    @cancel.prevent="cancel"
+    class="connect"
+  >
     <form @submit.prevent="submit">
       <h2>
         <Icon :name="protocols.find((x) => x[1] === c.kind)![0]" />{{

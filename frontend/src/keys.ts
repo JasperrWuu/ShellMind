@@ -209,37 +209,31 @@ export function matchKey(
         (split && a.scope === "split" && scope !== "library")),
   )?.id;
 }
-export type Quick = {
-  name: string;
-  text: string;
-  enter: boolean;
-  confirm: boolean;
-  delay: number;
-};
+export type Quick = { name: string; text: string; description: string };
 export function validCommand(c: Quick) {
   return (
     c &&
     typeof c.name === "string" &&
     c.name.trim().length > 0 &&
     c.name.length <= 32 &&
+    typeof c.description === "string" &&
+    c.description.length <= 120 &&
     typeof c.text === "string" &&
     c.text.trim().length > 0 &&
     c.text.length <= 8192 &&
-    !/[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]/.test(c.text) &&
-    typeof c.enter === "boolean" &&
-    (c.enter || !c.text.includes("\n")) &&
-    typeof c.confirm === "boolean" &&
-    Number.isInteger(c.delay) &&
-    c.delay >= 0 &&
-    c.delay <= 60000
+    !/[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]/.test(c.text)
   );
 }
 export function readCommands(data: unknown): (Quick | null)[] {
-  return Array.from({ length: 10 }, (_, i) =>
-    Array.isArray(data) && validCommand(data[i]) ? data[i] : null,
-  );
-}
-export let doubleClickTime = 500;
-export function setDoubleClickTime(ms: number) {
-  if (Number.isInteger(ms) && ms > 0) doubleClickTime = ms;
+  return Array.from({ length: 10 }, (_, i) => {
+    const old = Array.isArray(data) ? data[i] : null;
+    if (!old) return null;
+    // Existing slots predate descriptions and may contain obsolete sending options.
+    const command = {
+      name: old.name,
+      text: old.text,
+      description: old.description ?? "",
+    };
+    return validCommand(command) ? command : null;
+  });
 }

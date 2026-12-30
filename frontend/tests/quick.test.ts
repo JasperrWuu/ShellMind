@@ -22,9 +22,7 @@ HTMLElement.prototype.scrollIntoView = vi.fn();
 const cmd = {
   name: "巡检",
   text: "show version",
-  enter: true,
-  confirm: false,
-  delay: 300,
+  description: "",
 };
 afterEach(() => {
   vi.useRealTimers();
@@ -114,45 +112,70 @@ it("records a shortcut, shows the conflict, replaces only on request and looks u
     w.unmount();
   }
 });
-it("edits a command from the bottom bar and forces Enter for multiple lines", async () => {
+it("migrates legacy slots without carrying old delay and confirmation options forward", () => {
+  const legacy = {
+    name: "版本",
+    text: "version",
+    enter: false,
+    confirm: true,
+    delay: 500,
+  };
+  const loaded = readAppearance(JSON.stringify({ commands: [legacy] }));
+  expect(loaded.commands[0]).toEqual({
+    name: "版本",
+    text: "version",
+    description: "",
+  });
+});
+it("saves from the textarea with Enter, leaves Shift+Enter and IME alone, and deletes in one click", async () => {
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
-  const w = mount(QuickDialog, { props: { slot: -1 } });
+  const w = mount(QuickDialog, {
+    props: { slot: -1 },
+    attachTo: document.body,
+  });
   await w.findAll(".slots button")[9].trigger("click");
-  await w.get("input[type=text]").setValue("巡检");
-  await w.get("input[type=checkbox]").setValue(false);
-  await w.get("textarea").setValue("one\ntwo");
-  await w.get("form").trigger("submit");
-  expect(prefs.commands[9]).toMatchObject({
+  const fields = w.findAll("input[type=text]");
+  await fields[0].setValue("巡检");
+  await fields[1].setValue("检查链路");
+  expect(w.find("input[type=checkbox]").exists()).toBe(false);
+  expect(w.find("kbd").exists()).toBe(false);
+  const area = w.get("textarea");
+  await area.setValue("one\ntwo");
+  await area.trigger("keydown", { key: "Enter", shiftKey: true });
+  await area.trigger("keydown", { key: "Enter", isComposing: true });
+  expect(prefs.commands[9]).toBeNull();
+  await area.trigger("keydown", { key: "Enter" });
+  expect(prefs.commands[9]).toEqual({
     name: "巡检",
-    enter: true,
+    description: "检查链路",
     text: "one\ntwo",
   });
+  expect(w.emitted("close")).toHaveLength(1);
   w.unmount();
+  const manager = mount(QuickDialog, { props: { slot: -1 } });
+  const slot = manager.findAll(".slots button")[9];
+  expect(slot.get("small").text()).toBe("检查链路");
+  await slot.trigger("click");
+  await manager.get(".remove").trigger("click");
+  expect(prefs.commands[9]).toBeNull();
+  manager.unmount();
 });
-it("keeps empty slots hidden and never runs a command on a double click", async () => {
-  vi.useFakeTimers();
+it("keeps empty slots hidden and sends immediately on left click, right click edits", async () => {
   const w = mount(StatusBar, {
-    props: { tab: tab(1), active: true, sync: false, toast: "" },
+    props: { tab: tab(1), sync: false, toast: "" },
   });
   expect(w.find(".commands").exists()).toBe(false);
   prefs.commands[0] = cmd;
   await w.vm.$nextTick();
   const button = w.get(".commands button");
   await button.trigger("click", { detail: 1 });
-  await button.trigger("click", { detail: 2 });
-  await button.trigger("dblclick");
-  vi.advanceTimersByTime(600);
-  expect(w.emitted("edit")).toEqual([[0]]);
-  expect(w.emitted("run")).toBeUndefined();
-  await button.trigger("click", { detail: 1 });
-  window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
-  vi.advanceTimersByTime(600);
-  expect(w.emitted("run")).toBeUndefined();
-  await button.trigger("click", { detail: 1 });
-  vi.advanceTimersByTime(600);
   expect(w.emitted("run")).toEqual([[0]]);
+  await button.trigger("click", { detail: 2 });
+  await button.trigger("contextmenu");
+  expect(w.emitted("edit")).toEqual([[0]]);
+  expect(w.emitted("run")).toHaveLength(1);
   w.unmount();
 });
 it("only mirrors visible input, translates Backspace and stops on membership or state changes", () => {
@@ -177,15 +200,14 @@ it("only mirrors visible input, translates Backspace and stops on membership or 
   expect(input.synced.value).toBe(false);
   w.unmount();
 });
-it("confirms exact recipients and never resumes delayed commands after reconnect", async () => {
+it("sends to exact recipients immediately and never resumes delayed commands after reconnect", async () => {
   vi.useFakeTimers();
   const { a, b, input, w } = setup();
   prefs.commands[0] = { ...cmd, text: "one\ntwo" };
   input.toggle();
-  input.request(a, 0);
-  expect(input.review.value?.members.map((m) => m.tab.id)).toEqual([1, 2]);
-  expect(a.input).not.toHaveBeenCalled();
-  const sending = input.execute(input.review.value!);
+  const sending = input.request(a, 0);
+  expect(a.input).toHaveBeenCalledOnce();
+  expect(b.input).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(40);
   expect(a.input).toHaveBeenCalledWith("one\r", expect.any(Function));
   vi.mocked(b.attempt).mockReturnValue(2);
@@ -203,8 +225,7 @@ it.each(["paste", "key"])(
     const { a, b, input, w } = setup();
     prefs.commands[0] = { ...cmd, text: "one\ntwo" };
     input.toggle();
-    input.request(a, 0);
-    const sending = input.execute(input.review.value!);
+    const sending = input.request(a, 0);
     await vi.advanceTimersByTimeAsync(40);
     if (method === "paste") input.paste(a, "manual");
     else input.mirror(a.id, "manual");
@@ -220,29 +241,33 @@ it.each(["paste", "key"])(
     w.unmount();
   },
 );
-it("ignores approval of a cancelled command", async () => {
+it("sends every line with Enter at fixed 100 ms intervals", async () => {
+  vi.useFakeTimers();
   const { a, input, w } = setup();
-  prefs.commands[0] = { ...cmd, confirm: true };
-  input.request(a, 0);
-  const plan = input.review.value!;
-  input.stop();
-  await input.execute(plan);
-  expect(a.input).not.toHaveBeenCalled();
+  prefs.commands[0] = { ...cmd, text: "one\ntwo\n" };
+  const sending = input.request(a, 0);
+  expect(a.input).toHaveBeenCalledWith("one\r", expect.any(Function));
+  await vi.advanceTimersByTimeAsync(99);
+  expect(a.input).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  await sending;
+  expect(a.input).toHaveBeenLastCalledWith("two\r", expect.any(Function));
   w.unmount();
 });
-it("prevents password broadcast and pauses before sending at a pager prompt", async () => {
+it("prevents password broadcast and stops on a pager between lines", async () => {
+  vi.useFakeTimers();
   const { a, b, input, w } = setup();
   vi.mocked(b.prompt).mockReturnValue("Password: ");
   input.toggle();
   expect(input.synced.value).toBe(false);
+  prefs.commands[0] = { ...cmd, text: "one\ntwo" };
+  const sending = input.request(a, 0);
   vi.mocked(a.prompt).mockReturnValue("--More--");
-  prefs.commands[0] = cmd;
-  input.request(a, 0);
+  await vi.advanceTimersByTimeAsync(100);
   expect(input.paused.value).toBe(true);
-  expect(a.input).not.toHaveBeenCalled();
   input.stop();
-  await flushPromises();
-  expect(a.input).not.toHaveBeenCalled();
+  await sending;
+  expect(a.input).toHaveBeenCalledOnce();
   w.unmount();
 });
 it("preserves a resized text layout through RDP and never resumes sync implicitly", async () => {
@@ -292,21 +317,21 @@ it("preserves a resized text layout through RDP and never resumes sync implicitl
   w.unmount();
 });
 it("cancels queued commands when a target leaves or a send fails", async () => {
+  vi.useFakeTimers();
   const { a, b, input, visible, w } = setup();
-  prefs.commands[0] = cmd;
+  prefs.commands[0] = { ...cmd, text: "one\ntwo" };
   input.toggle();
-  input.request(a, 0);
-  expect(input.review.value).toBeDefined();
+  const sending = input.request(a, 0);
+  await vi.advanceTimersByTimeAsync(10);
   visible.value = [a];
-  expect(input.review.value).toBeUndefined();
-  expect(b.input).not.toHaveBeenCalled();
+  await sending;
+  expect(b.input).toHaveBeenCalledOnce();
   visible.value = [a, b];
   input.toggle();
   vi.mocked(b.input).mockResolvedValueOnce(false);
-  input.request(b, 0);
-  expect(input.review.value).toBeUndefined();
-  input.request(a, 0);
-  await input.execute(input.review.value!);
+  await input.request(b, 0);
+  expect(b.input).toHaveBeenCalledOnce();
+  await input.request(a, 0);
   expect(input.synced.value).toBe(false);
   expect(input.running.value).toBeUndefined();
   w.unmount();

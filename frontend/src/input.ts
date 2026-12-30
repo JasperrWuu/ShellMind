@@ -1,17 +1,10 @@
 import { computed, ref, shallowRef, watch, onUnmounted, type Ref } from "vue";
 import type { Session } from "./terminal";
 import { prefs } from "./appearance";
-import { validCommand, type Quick } from "./keys";
+import { validCommand } from "./keys";
 
 type Member = { tab: Session; attempt: number };
-type Plan = {
-  command: Quick;
-  members: Member[];
-  source: Session;
-  group: Member[] | undefined;
-};
-const requiresReview = (plan: Plan) =>
-  plan.command.confirm || plan.command.text.includes("\n") || !!plan.group;
+const LINE_DELAY_MS = 100;
 const snapshot = (tabs: Session[]) =>
   tabs.map((tab) => ({ tab, attempt: tab.attempt() }));
 const online = (tab: Session) =>
@@ -35,7 +28,6 @@ export function useInput(
   notify: (msg: string) => void,
 ) {
   const group = shallowRef<Member[]>(),
-    review = shallowRef<Plan>(),
     running = ref<{ name: string; index: number; count: number }>(),
     paused = ref(false);
   let generation = 0,
@@ -43,14 +35,13 @@ export function useInput(
   const recipients = () => group.value;
   const synced = computed(() => !!group.value);
   function stop() {
-    review.value = undefined;
     generation++;
     running.value = undefined;
     paused.value = false;
     wake?.();
   }
   function off(reason?: string) {
-    const active = group.value || review.value || running.value;
+    const active = group.value || running.value;
     group.value = undefined;
     stop();
     if (active && reason) notify(reason);
@@ -80,7 +71,7 @@ export function useInput(
   watch(
     current,
     () => {
-      if (running.value || review.value) stop();
+      if (running.value) stop();
     },
     { flush: "sync" },
   );
@@ -146,21 +137,6 @@ export function useInput(
         });
     }
   }
-  function request(source: Session, slot: number) {
-    if (running.value || review.value) return;
-    const c = prefs.commands[slot];
-    if (!c || !validCommand(c)) return;
-    const plan: Plan = {
-      source,
-      command: { ...c },
-      members: group.value ?? snapshot([source]),
-      group: group.value,
-    };
-    if (!safe(plan.members) || source !== current.value)
-      return notify("请先连接并完成登录");
-    if (requiresReview(plan)) review.value = plan;
-    else void execute(plan);
-  }
   function delay(ms: number) {
     return new Promise<void>((resolve) => {
       const timer = window.setTimeout(() => wake?.(), ms);
@@ -171,14 +147,18 @@ export function useInput(
       };
     });
   }
-  async function execute(plan: Plan) {
-    if (requiresReview(plan) && review.value !== plan) return;
-    review.value = undefined;
-    const { source, command: c, members } = plan;
+  async function request(source: Session, slot: number) {
+    if (running.value) return;
+    const c = prefs.commands[slot];
+    if (!c || !validCommand(c)) return;
+    const activeGroup = group.value;
+    const members = activeGroup ?? snapshot([source]);
+    if (!safe(members) || source !== current.value)
+      return notify("请先连接并完成登录");
     const token = ++generation;
     const valid = () =>
       token === generation &&
-      plan.group === group.value &&
+      activeGroup === group.value &&
       source === current.value &&
       safe(members);
     const lines = c.text.replace(/\n$/, "").split("\n");
@@ -189,7 +169,7 @@ export function useInput(
           return;
         }
         running.value = { name: c.name, index: i + 1, count: lines.length };
-        if (members.some((m) => interactive(m.tab))) {
+        if (i > 0 && members.some((m) => interactive(m.tab))) {
           paused.value = true;
           await new Promise<void>((resolve) => {
             wake = () => {
@@ -204,14 +184,12 @@ export function useInput(
           paused.value = false;
         }
         const sent = await Promise.all(
-          members.map((m) =>
-            m.tab.input(lines[i] + (c.enter ? "\r" : ""), valid),
-          ),
+          members.map((m) => m.tab.input(lines[i] + "\r", valid)),
         );
         if (token !== generation) return;
         if (sent.includes(false))
           return off("部分命令未发送，已停止，请检查各会话");
-        if (i < lines.length - 1) await delay(c.delay);
+        if (i < lines.length - 1) await delay(LINE_DELAY_MS);
       }
     } catch {
       if (token === generation) off("发送失败，已停止");
@@ -222,7 +200,6 @@ export function useInput(
   return {
     synced,
     recipients,
-    review,
     running,
     paused,
     toggle,
@@ -233,6 +210,5 @@ export function useInput(
     failed,
     paste,
     request,
-    execute,
   };
 }

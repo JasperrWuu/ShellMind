@@ -185,3 +185,51 @@ it("updates the PowerShell ANSI palette in a running tab", async () => {
     await t.stop(true);
   }
 });
+it("keeps large UTF-8 pastes in order and under the IPC per-frame limit", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  const text = "x".repeat(32767) + "中\r文" + "y".repeat(32768);
+  await Promise.all([t.input(text), t.input("last")]);
+  const parts = vi
+    .mocked(invoke)
+    .mock.calls.filter(([cmd]) => cmd === "input")
+    .map(([, args]) => args as { seq: number; bytes: number[] });
+  expect(parts.map((p) => p.seq)).toEqual([1, 2, 3, 4]);
+  expect(parts.every((p) => p.bytes.length <= 32768)).toBe(true);
+  expect(
+    parts
+      .map((p) =>
+        new TextDecoder("utf-8", { fatal: true }).decode(
+          Uint8Array.from(p.bytes),
+        ),
+      )
+      .join(""),
+  ).toBe(text + "last");
+  await t.stop(true);
+});
+it("scopes recording to one attempt and clears the indicator on write error and disconnect", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  vi.mocked(invoke).mockResolvedValueOnce("FW.txt");
+  expect(await t.toggleLog()).toBe("FW.txt");
+  expect(invoke).toHaveBeenLastCalledWith("set_recording", {
+    target: { session: t.id, attempt: 1 },
+    enabled: true,
+  });
+  expect(t.state.logPath).toBe("FW.txt");
+  deliver({ type: "logerror", manual: false });
+  expect(t.state.logPath).toBe("FW.txt");
+  deliver({ type: "logerror", manual: true });
+  expect(t.state.logPath).toBe("");
+  expect(t.state.status).toBe("已连接");
+  let finish!: (path: string) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise<string>((resolve) => (finish = resolve)),
+  );
+  const waiting = t.toggleLog();
+  deliver({ type: "end" });
+  finish("expired.txt");
+  await waiting;
+  expect(t.state.logPath).toBe("");
+  await t.stop(true);
+});

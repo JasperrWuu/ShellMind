@@ -13,6 +13,7 @@ type Challenge = { algorithm: string; fingerprint: string };
 type Frame =
   | ({ type: "trust" } & Challenge)
   | { type: "ready" }
+  | { type: "logerror"; manual: boolean }
   | ArrayBuffer
   | { type: "end"; error?: string };
 type Status = "正在连接" | "已连接" | "已断开" | "连接失败" | "正在断开";
@@ -71,6 +72,8 @@ export function session(initial: Profile, bridge?: InputBridge) {
     error: "",
     challenge: null as Challenge | null,
     history: "",
+    logPath: "",
+    logBusy: false,
   });
   const host = document.createElement("div");
   host.className = "screen";
@@ -89,6 +92,8 @@ export function session(initial: Profile, bridge?: InputBridge) {
     bridge?.failed(id);
   }
   function ended(error?: string) {
+    state.logPath = "";
+    state.logBusy = false;
     // Native cleanup can time out before the worker's final frame arrives.
     if (state.status === "正在断开") {
       state.status = "已断开";
@@ -180,21 +185,38 @@ export function session(initial: Profile, bridge?: InputBridge) {
       inputChain = Promise.resolve();
     function send(bytes: Uint8Array, valid?: () => boolean) {
       if (!online()) return Promise.resolve(false);
-      if (bytes.length > 32768 || pending >= 32) {
-        report("输入过长或终端繁忙，本次输入未发送");
+      if (pending >= 32) {
+        report("终端繁忙，本次输入未发送");
         return Promise.resolve(false);
       }
       pending++;
       let ok = false;
       inputChain = inputChain
         .then(async () => {
-          if (!online() || valid?.() === false) return;
-          await invoke("input", {
-            target: dest,
-            seq: seq + 1,
-            bytes: Array.from(bytes),
-          });
-          seq++;
+          // A multiline paste is one queue item. Split only the IPC payload
+          // so later keys cannot interrupt it or split UTF-8 characters.
+          for (let start = 0; start < bytes.length;) {
+            if (!online() || valid?.() === false) return;
+            let end = Math.min(start + 32768, bytes.length);
+            while (
+              end > start &&
+              end < bytes.length &&
+              (bytes[end] & 0xc0) === 0x80
+            )
+              end--;
+            if (end === start) end = start + 32768;
+            await invoke("input", {
+              target: dest,
+              seq: seq + 1,
+              bytes: Array.from(
+                start === 0 && end === bytes.length
+                  ? bytes
+                  : bytes.subarray(start, end),
+              ),
+            });
+            seq++;
+            start = end;
+          }
           ok = true;
         })
         .catch((e) => {
@@ -288,6 +310,8 @@ export function session(initial: Profile, bridge?: InputBridge) {
     state.challenge = null;
     const dest = { session: id, attempt: ++attempt };
     state.status = "正在连接";
+    state.logPath = "";
+    state.logBusy = false;
     state.error = "";
     if (profile.config.kind === "RDP") {
       opening = rdp
@@ -312,6 +336,14 @@ export function session(initial: Profile, bridge?: InputBridge) {
     channel.onmessage = (f) => {
       if (attempt !== dest.attempt) return;
       if (f instanceof ArrayBuffer) return write?.(f);
+      if (f.type === "logerror") {
+        if (f.manual) state.logPath = "";
+        if (state.status === "正在连接" || state.status === "已连接")
+          state.error =
+            (f.manual ? "手动" : "自动") +
+            "日志写入失败，请检查仓库目录和磁盘空间";
+        return;
+      }
       if (f.type === "trust") {
         if (state.status === "正在连接") state.challenge = f;
         return;
@@ -327,6 +359,7 @@ export function session(initial: Profile, bridge?: InputBridge) {
     };
     opening = invoke<void>("open", {
       target: dest,
+      name: profile.name,
       size: [state.cols || 100, state.rows || 30],
       config: JSON.parse(JSON.stringify(profile.config)),
       secret,
@@ -346,6 +379,8 @@ export function session(initial: Profile, bridge?: InputBridge) {
     // Block late ready/trust frames immediately, even while open is pending.
     stopping = true;
     state.status = "正在断开";
+    state.logPath = "";
+    state.logBusy = false;
     state.challenge = null;
     state.error = "";
     if (term) term.options.disableStdin = true;
@@ -384,6 +419,27 @@ export function session(initial: Profile, bridge?: InputBridge) {
     state,
     host,
     attempt: () => attempt,
+    async toggleLog() {
+      if (
+        state.logBusy ||
+        state.status !== "已连接" ||
+        profile.config.kind === "RDP"
+      )
+        return;
+      const dest = target();
+      state.logBusy = true;
+      try {
+        const path = await invoke<string | null>("set_recording", {
+          target: dest,
+          enabled: !state.logPath,
+        });
+        if (attempt !== dest.attempt || state.status !== "已连接") return;
+        state.logPath = path ?? "";
+        return path;
+      } finally {
+        if (attempt === dest.attempt) state.logBusy = false;
+      }
+    },
     input(data: string, valid?: () => boolean) {
       return (
         writeInput?.(encoder.encode(data), valid) ?? Promise.resolve(false)

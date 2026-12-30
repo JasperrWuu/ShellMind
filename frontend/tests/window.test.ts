@@ -365,9 +365,7 @@ it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P"
   }
   w.unmount();
 });
-it("uses the same paste guard for shortcuts and the terminal menu, including delayed clipboard reads", async () => {
-  const readText = vi.fn();
-  vi.stubGlobal("navigator", { clipboard: { readText } });
+it("pastes multiline clipboard data directly through the native reader and rejects a stale focus", async () => {
   const w = mount(App, { attachTo: document.body });
   try {
     await flushPromises();
@@ -380,34 +378,61 @@ it("uses the same paste guard for shortcuts and the terminal menu, including del
       await w.get(".context button:nth-child(2)").trigger("click");
       await flushPromises();
     };
-    readText.mockResolvedValueOnce("display version");
+    paste.mockClear();
+    const text = "first\r\n第二行";
+    vi.mocked(invoke).mockResolvedValueOnce(text);
     await menuPaste();
-    expect(paste).toHaveBeenCalledWith("display version");
-    for (const text of ["A\nB", "\x1b[A", "A\x03", "A\u2028B"]) {
-      const e = new Event("paste", { bubbles: true, cancelable: true });
-      Object.defineProperty(e, "clipboardData", {
-        value: { getData: () => text },
-      });
-      expect(host.element.dispatchEvent(e)).toBe(false);
-      await flushPromises();
-      await w.get(".confirmation .cancel").trigger("click");
-      readText.mockResolvedValueOnce(text);
-      await menuPaste();
-      expect(w.get(".confirmation[open]").text()).toContain("单行纯文本");
-      await w.get(".confirmation .cancel").trigger("click");
-    }
+    expect(invoke).toHaveBeenLastCalledWith("clipboard_text");
+    expect(paste).toHaveBeenCalledExactlyOnceWith(text);
+    const e = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "clipboardData", {
+      value: { getData: () => text },
+    });
+    expect(host.element.dispatchEvent(e)).toBe(false);
+    expect(paste).toHaveBeenCalledTimes(2);
+    vi.mocked(invoke).mockResolvedValueOnce("shortcut");
+    await host.trigger("keydown", { key: "v", ctrlKey: true, shiftKey: true });
+    await flushPromises();
+    expect(paste).toHaveBeenLastCalledWith("shortcut");
+    vi.mocked(invoke).mockResolvedValueOnce("native");
+    await host.trigger("keydown", { key: "v", ctrlKey: true });
+    await flushPromises();
+    expect(paste).toHaveBeenLastCalledWith("native");
+    expect(w.find("dialog[open]").exists()).toBe(false);
     let resolve!: (text: string) => void;
-    readText.mockReturnValueOnce(
-      new Promise<string>((done) => (resolve = done)),
+    vi.mocked(invoke).mockReturnValueOnce(
+      new Promise<string>((r) => (resolve = r)),
     );
     await menuPaste();
     w.get<HTMLInputElement>(".search input").element.focus();
     resolve("do not send");
     await flushPromises();
-    expect(paste).toHaveBeenCalledOnce();
+    expect(paste).toHaveBeenCalledTimes(4);
   } finally {
     w.unmount();
-    vi.unstubAllGlobals();
+  }
+});
+it("cycles Tab only through fields and submits an open connection with Enter", async () => {
+  const w = mount(App, { attachTo: document.body });
+  try {
+    await flushPromises();
+    await w.findAll("section button")[2].trigger("click");
+    const inputs = w.findAll(".connect input:not([type=checkbox])");
+    await inputs[0].setValue("demo.example");
+    expect(document.activeElement).toBe(inputs[0].element);
+    await inputs[0].trigger("keydown", { key: "Tab" });
+    expect(document.activeElement).toBe(inputs[1].element);
+    await inputs[1].trigger("keydown", { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(inputs[0].element);
+    await inputs[0].trigger("keydown", { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(inputs.at(-1)!.element);
+    await inputs.at(-1)!.trigger("keydown", { key: "Tab" });
+    expect(document.activeElement).toBe(inputs[0].element);
+    await inputs[0].trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(w.find(".connect").exists()).toBe(false);
+  } finally {
+    w.unmount();
   }
 });
 it("saves credentials separately from the profile and connects using the stored version", async () => {
