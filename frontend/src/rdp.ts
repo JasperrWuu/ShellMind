@@ -11,6 +11,10 @@ export function desktop(host: HTMLElement, id: number) {
   let overlay: Overlay = null;
   let observer: ResizeObserver | undefined;
   let preview: HTMLCanvasElement | undefined;
+  let painted = false,
+    wantFocus = false,
+    revision = 0;
+  let cancelPaint: (() => void) | undefined;
   let covered = false,
     timer = 0;
   let refresh: ((poll?: boolean) => void) | undefined;
@@ -27,7 +31,10 @@ export function desktop(host: HTMLElement, id: number) {
     ];
   }
   function placement(bounds?: number[]) {
-    if (overlay === "modal") return { rect: [0, 0, 0, 0], modal: true };
+    if (overlay === "modal")
+      return painted
+        ? { rect: [0, 0, 0, 0] }
+        : { rect: [0, 0, 0, 0], modal: true };
     const rect = covered ? null : (bounds ?? hostBounds());
     if (!rect?.[2] || !rect[3]) return { rect: [0, 0, 0, 0] };
     const [x, y] = rect;
@@ -51,6 +58,23 @@ export function desktop(host: HTMLElement, id: number) {
     preview?.remove();
     preview = undefined;
   }
+  function afterPaint() {
+    // The first callback precedes layout/paint. Leave one full frame for
+    // WebView2 to composite the canvas and backdrop before hiding the HWND.
+    return new Promise<void>((resolve) => {
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          cancelPaint = undefined;
+          resolve();
+        });
+      });
+      cancelPaint = () => {
+        cancelAnimationFrame(frame);
+        cancelPaint = undefined;
+        resolve();
+      };
+    });
+  }
   function showPreview(frame: ArrayBuffer) {
     const header = new DataView(frame);
     const width = header.getUint32(4, true);
@@ -67,11 +91,20 @@ export function desktop(host: HTMLElement, id: number) {
     host.append(canvas);
   }
   function detachOverlay() {
+    revision++;
+    cancelPaint?.();
+    painted = false;
+    wantFocus = false;
     observer?.disconnect();
     overlay = null;
   }
   function update() {
     refresh?.();
+  }
+  function focus() {
+    if (!target || covered || overlay) return;
+    wantFocus = true;
+    update();
   }
   async function close() {
     const old = target;
@@ -123,7 +156,10 @@ export function desktop(host: HTMLElement, id: number) {
       }
       const view = placement();
       const key = JSON.stringify(view);
-      if (!poll && last === key) return;
+      const version = revision;
+      const focusNow = wantFocus && !covered && !overlay;
+      if (!poll && last === key && !focusNow) return;
+      wantFocus = false;
       last = key;
       clearTimeout(timer);
       checking = true;
@@ -131,19 +167,28 @@ export function desktop(host: HTMLElement, id: number) {
         const result = await invoke<number | ArrayBuffer>("rdp_view", {
           target: dest,
           ...view,
+          ...(focusNow ? { focus: true } : {}),
         });
         if (target !== dest) return;
-        // Only the transition from visible to modal returns pixels. Subsequent
-        // status polls leave the same preview in place, even for nested dialogs.
-        if (overlay !== "modal") clearPreview();
-        else if (result instanceof ArrayBuffer) {
+        // A hide may finish after the user dismisses the dialog. Retain the
+        // canvas until the matching live placement has actually completed.
+        if (version === revision && overlay !== "modal" && !view.modal)
+          clearPreview();
+        if (view.modal && version === revision && overlay === "modal") {
           try {
-            showPreview(result);
+            if (result instanceof ArrayBuffer) showPreview(result);
+            await afterPaint();
           } catch {
             // A failed canvas allocation must not tear down a live connection.
             clearPreview();
           }
+          if (target !== dest) return;
+          if (version === revision) {
+            painted = true;
+            dirty = true;
+          }
         }
+        if (version !== revision) last = "";
         const value =
           typeof result === "number"
             ? result
@@ -186,10 +231,15 @@ export function desktop(host: HTMLElement, id: number) {
   }
   return {
     start,
+    focus,
     close,
     update,
     cover(value: boolean, menu: Overlay = null) {
       covered = value;
+      if (covered) {
+        wantFocus = false;
+        clearPreview();
+      }
       const next = covered ? null : menu;
       if (next !== overlay) {
         detachOverlay();

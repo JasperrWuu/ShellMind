@@ -105,6 +105,12 @@ static HRESULT configure(Desktop* d,const wchar_t* server,int port,const wchar_t
     CHECK(d->client->get_SecuredSettings2(&secured));
     if (!secured) return E_NOINTERFACE;
     CHECK(secured->put_KeyboardHookMode(1));
+    // Route accelerators and Windows-key combinations through mstscax while
+    // its own input window is focused. Never hook the PC's keyboard ourselves.
+    CHECK(settings->put_AcceleratorPassthrough(1));
+    CHECK(settings->put_EnableWindowsKey(1));
+    CHECK(settings->put_allowBackgroundInput(0));
+    CHECK(settings->put_GrabFocusOnConnect(VARIANT_FALSE));
     CHECK(settings->put_RDPPort(port));
     CHECK(settings->put_SmartSizing(VARIANT_TRUE));
     CHECK(settings->put_EnableAutoReconnect(VARIANT_FALSE));
@@ -161,6 +167,25 @@ static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip) {
     return S_OK;
 }
 
+static void releaseInput(HWND host) {
+    HWND focus = GetFocus();
+    if (focus && (focus==host || IsChild(host,focus)))
+        SetFocus(GetAncestor(host,GA_ROOT));
+}
+
+static void focusSurface(Desktop* d) {
+    HWND host = d->hwnd;
+    HWND surface = GetWindow(host,GW_CHILD);
+    if (!surface || !IsWindowVisible(surface) || !IsWindowEnabled(surface) ||
+        d->cutout != std::array<int,5>{} || IsChild(host,GetFocus())) return;
+    SetFocus(surface);
+}
+
+extern "C" void sm_focus(Desktop* d) {
+    HWND root=GetAncestor(d->hwnd,GA_ROOT);
+    if (root && root==GetForegroundWindow() && !IsIconic(root)) focusSurface(d);
+}
+
 // One frame per modal, from this control's client area only. The browser
 // composites the dialog, shadow and ::backdrop together over the frame.
 using FrameVisitor = void (*)(int,int,const BYTE*,void*);
@@ -170,6 +195,7 @@ extern "C" void sm_preview(Desktop* d,FrameVisitor visit,void* context) {
     if (!(GetWindowLongW(host,GWL_STYLE) & WS_VISIBLE) ||
         !GetClientRect(host,&rect)) return;
     if (rect.right<=0 || rect.bottom<=0) return;
+    releaseInput(host);
     // A connection can be opened directly from the + menu.
     if (d->cutout != std::array<int,5>{}) {
         if (FAILED(clipMenu(d,rect.right,rect.bottom,nullptr))) return;
@@ -219,12 +245,11 @@ extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = 
     if (w<=0 || h<=0) {
         // Wry's container would focus its first child (currently RDP).
         // Its top-level focus handler moves focus to the WebView2 controller.
-        HWND focus = GetFocus();
-        if (focus && (focus==host || IsChild(host,focus)))
-            SetFocus(GetAncestor(host,GA_ROOT));
+        releaseInput(host);
         if (shown) ShowWindow(host,SW_HIDE);
         return S_OK;
     }
+    if (clip) releaseInput(host);
     CHECK(clipMenu(d,w,h,clip));
     d->display.resize(w,h,GetTickCount64());
     // Polling also repairs z-order changes without repainting stable frames.
@@ -236,7 +261,9 @@ extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = 
     }
     if (!SetWindowPos(host,HWND_TOP,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW))
         return E_FAIL;
-    RedrawWindow(host,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    // When restoring, paint the live child before the browser drops the
+    // backing canvas. Ordinary resize and steady-state polls stay asynchronous.
+    RedrawWindow(host,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|(shown?0:RDW_UPDATENOW));
     return S_OK;
 }
 extern "C" void sm_release(Desktop* d) { delete d; }
@@ -261,6 +288,14 @@ extern "C" HRESULT sm_probe(HWND parent){
         LONG hook = 0;
         if (FAILED(d->client->get_SecuredSettings2(&secured)) || !secured ||
             FAILED(secured->get_KeyboardHookMode(&hook)) || hook!=1) result=E_FAIL;
+        ComPtr<rdp::IMsRdpClientAdvancedSettings8> keys;
+        LONG pass=0,windows=0,background=1;
+        VARIANT_BOOL grab=VARIANT_TRUE;
+        if (FAILED(d->client->get_AdvancedSettings9(&keys)) || !keys ||
+            FAILED(keys->get_AcceleratorPassthrough(&pass)) || !pass ||
+            FAILED(keys->get_EnableWindowsKey(&windows)) || !windows ||
+            FAILED(keys->get_allowBackgroundInput(&background)) || background ||
+            FAILED(keys->get_GrabFocusOnConnect(&grab)) || grab) result=E_FAIL;
         HWND web = FindWindowExW(parent,nullptr,L"WRY_WEBVIEW",nullptr);
         HWND browser = GetWindow(web,GW_CHILD);
         if (!web || GetParent(d->hwnd)!=web || (GetWindowLongW(web,GWL_STYLE) & WS_CLIPSIBLINGS) ||
@@ -303,7 +338,8 @@ extern "C" HRESULT sm_probe(HWND parent){
         SetFocus(surface);
         if (!surface || !IsChild(d->hwnd,GetFocus())) result=E_FAIL;
         sm_preview(d,[](int,int,const BYTE*,void*){},nullptr);
-        if (GetWindowRgn(d->hwnd,hit)!=ERROR) result=E_FAIL;
+        if (GetWindowRgn(d->hwnd,hit)!=ERROR || IsChild(d->hwnd,GetFocus()) ||
+            !IsWindowVisible(d->hwnd)) result=E_FAIL;
         // Check the actual child pixels after the menu has been repainted.
         HDC dc = GetDC(surface);
         if (SetPixel(dc,10,10,RGB(222,123,45))==CLR_INVALID) result=E_FAIL;
@@ -315,7 +351,7 @@ extern "C" HRESULT sm_probe(HWND parent){
             *static_cast<bool*>(flag) = pixel[0]==222 && pixel[1]==123 && pixel[2]==45 && pixel[3]==255;
         };
         sm_preview(d,sample,&captured);
-        if (!captured) result=E_FAIL;
+        if (!captured || !IsWindowVisible(d->hwnd)) result=E_FAIL;
         if (FAILED(sm_rect(d,0,0,0,0)) || IsChild(d->hwnd,GetFocus()) ||
             (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
         if (GetFocus()!=browser && !IsChild(browser,GetFocus())) result=E_FAIL;
@@ -324,10 +360,13 @@ extern "C" HRESULT sm_probe(HWND parent){
         if (captured) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510,menu)) ||
             GetWindowRgn(d->hwnd,hit)==ERROR || !PtInRegion(hit,710,500)) result=E_FAIL;
+        focusSurface(d);
+        if (IsChild(d->hwnd,GetFocus())) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510)) || GetWindowRgn(d->hwnd,hit)!=ERROR)
             result=E_FAIL;
         DeleteObject(hit);
-        SetFocus(surface);
+        focusSurface(d);
+        if (!IsChild(d->hwnd,GetFocus())) result=E_FAIL;
         if (FAILED(sm_rect(d,0,0,0,0)) || IsChild(d->hwnd,GetFocus()) ||
             (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) result=E_FAIL;
         if (FAILED(sm_rect(d,20,40,720,510))) result=E_FAIL;

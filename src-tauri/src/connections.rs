@@ -104,6 +104,43 @@ pub async fn repository_path(store: State<'_, Repository>) -> Result<String> {
     .await
 }
 #[tauri::command]
+pub async fn open_repository(store: State<'_, Repository>) -> Result<()> {
+    use std::{
+        os::windows::ffi::OsStrExt,
+        ptr::{null, null_mut},
+    };
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    // Resolve the current repository in Rust. The webview cannot supply an
+    // arbitrary path or arguments. Release the repository lock before opening.
+    let folder = with_store(&store, |s| {
+        s.0.parent()
+            .filter(|p| p.is_dir())
+            .map(|p| p.to_owned())
+            .ok_or("找不到仓库文件夹".into())
+    })
+    .await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let path: Vec<_> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                null_mut(),
+                windows_sys::w!("open"),
+                path.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result as isize <= 32 {
+            Err("无法打开仓库文件夹".into())
+        } else {
+            Ok(())
+        }
+    })
+    .await
+    .map_err(|_| "无法打开仓库文件夹")?
+}
+#[tauri::command]
 pub async fn relocate_repository(
     window: tauri::WebviewWindow,
     store: State<'_, Repository>,

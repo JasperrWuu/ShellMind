@@ -1,4 +1,58 @@
-// Keep Tab local to the visible fields. Dropdowns handle their own option keys.
+// The container receives focus on entry. Only deliberate navigation selects a control.
+export function openCard(card?: HTMLDialogElement) {
+  if (!card) return;
+  if (!card.open) card.showModal();
+  card.focus({ preventScroll: true });
+}
+
+const fields =
+  'input:not([type="hidden"],[type="checkbox"],[type="color"],[type="range"],[readonly]),textarea,select,.picker > .location,.slots button';
+function visible(scope: HTMLElement, selector: string) {
+  return Array.from(scope.querySelectorAll<HTMLElement>(selector)).filter(
+    (el) =>
+      !el.matches(":disabled") &&
+      !el.closest("[hidden],[inert]") &&
+      (typeof el.checkVisibility === "function"
+        ? el.checkVisibility({ visibilityProperty: true })
+        : getComputedStyle(el).display !== "none"),
+  );
+}
+export function cycle(
+  event: KeyboardEvent,
+  scope: HTMLElement,
+  fieldsOnly = false,
+) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey
+  )
+    return;
+  const tab = event.key === "Tab";
+  if (!tab && !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  let items = fieldsOnly ? visible(scope, fields) : [];
+  if (!items.length) items = visible(scope, "button,input,textarea,select");
+  if (!items.length) {
+    scope.focus();
+    return;
+  }
+  const from = items.indexOf(document.activeElement as HTMLElement);
+  const reverse = tab ? event.shiftKey : event.key === "ArrowUp";
+  const index =
+    from < 0
+      ? reverse
+        ? items.length - 1
+        : 0
+      : (from + (reverse ? -1 : 1) + items.length) % items.length;
+  items[index].focus();
+}
+export function menuKeys(event: KeyboardEvent) {
+  if (event.key === "Tab") cycle(event, event.currentTarget as HTMLElement);
+}
 export function cardKeys(event: KeyboardEvent) {
   if (
     event.defaultPrevented ||
@@ -10,41 +64,17 @@ export function cardKeys(event: KeyboardEvent) {
     return;
   const target = event.target as HTMLElement;
   const card = event.currentTarget as HTMLElement;
-  const fields =
-    'input:not([type="hidden"],[type="checkbox"],[type="color"],[type="range"],[readonly]),textarea,select,.picker > .location,.slots button';
-  if (event.key === "Tab") {
-    const visible = Array.from(
-      card.querySelectorAll<HTMLElement>(fields),
-    ).filter(
-      (el) =>
-        !el.matches(":disabled") &&
-        !el.closest("[hidden],[inert],.menu") &&
-        getComputedStyle(el).display !== "none" &&
-        (typeof el.checkVisibility !== "function" ||
-          el.checkVisibility({ visibilityProperty: true })),
-    );
-    if (!visible.length) return;
-    const origin =
-      target.closest(".picker")?.querySelector(".location") ?? target;
-    const i = visible.indexOf(origin as HTMLElement);
-    event.preventDefault();
-    visible[
-      i < 0
-        ? event.shiftKey
-          ? visible.length - 1
-          : 0
-        : (i + (event.shiftKey ? -1 : 1) + visible.length) % visible.length
-    ].focus();
-    return;
-  }
+  if (event.key === "Tab") return cycle(event, card, true);
   if (
     event.key !== "Enter" ||
     event.shiftKey ||
-    target.closest(".menu") ||
-    !target.closest("form") ||
-    target.closest("button:not(.location)")
+    target.closest(".menu,button:not(.location)")
   )
     return;
+  const form =
+    target.closest("form") ??
+    (target === card ? card.querySelector("form") : null);
+  if (!form) return;
   event.preventDefault();
-  if (!event.repeat) target.closest("form")?.requestSubmit();
+  if (!event.repeat) form.requestSubmit();
 }

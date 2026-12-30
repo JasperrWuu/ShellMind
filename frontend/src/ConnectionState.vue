@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { menuKeys } from "./cardKeys";
 import { computed } from "vue";
 import type { Session } from "./terminal";
 import { address } from "./connections";
@@ -24,6 +25,8 @@ const timeout = computed(() => state.error.endsWith("连接超时"));
   <div
     v-if="state.challenge"
     class="trust"
+    tabindex="-1"
+    @keydown="menuKeys"
     role="dialog"
     aria-label="首次连接此主机"
   >

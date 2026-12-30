@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { cardKeys } from "./cardKeys";
+import { cardKeys, openCard } from "./cardKeys";
 import { invoke } from "@tauri-apps/api/core";
 import { ref, computed, onMounted } from "vue";
 import {
@@ -70,12 +70,7 @@ async function detectPorts() {
   }
 }
 onMounted(() => {
-  modal.value?.showModal();
-  modal.value
-    ?.querySelector<HTMLInputElement>(
-      "input[autofocus], input:not([type=checkbox])",
-    )
-    ?.focus();
+  openCard(modal.value);
   detectPorts();
 });
 async function choose() {
@@ -114,6 +109,8 @@ async function submit() {
 </script>
 <template>
   <dialog
+    tabindex="-1"
+    autofocus
     @keydown="cardKeys"
     ref="modal"
     @cancel.prevent="cancel"
@@ -192,7 +189,7 @@ async function submit() {
             >主机名或 IP<input
               v-model.trim="c.host"
               required
-              autofocus
+              data-host
               spellcheck="false" /></label
           ><label
             >端口<input

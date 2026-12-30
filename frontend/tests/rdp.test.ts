@@ -175,7 +175,6 @@ it("shows one frame beneath the entire modal stack and restores live RDP at the 
       rect: [0, 0, 0, 0],
       modal: true,
     });
-    expect(status).toHaveBeenCalledWith(1);
     expect(putImageData).toHaveBeenCalledWith(
       { data: pixels, width: 2, height: 1 },
       0,
@@ -183,6 +182,18 @@ it("shows one frame beneath the entire modal stack and restores live RDP at the 
     );
     const canvas = host.querySelector("canvas");
     expect(canvas).toBeTruthy();
+    await vi.advanceTimersToNextFrame();
+    expect(invoke).toHaveBeenLastCalledWith(
+      "rdp_view",
+      expect.objectContaining({ modal: true }),
+    );
+    await vi.advanceTimersToNextFrame();
+    await Promise.resolve();
+    expect(status).toHaveBeenCalledWith(1);
+    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
+      target: [10, 1],
+      rect: [0, 0, 0, 0],
+    });
     host.getBoundingClientRect = () => new DOMRect(258, 78, 900, 600);
     rdp.cover(false, "modal");
     await vi.advanceTimersByTimeAsync(800);
@@ -228,5 +239,62 @@ it("ignores a late preview after the dialog closes and keeps polling the live co
   } finally {
     context.mockRestore();
     await rdp.close();
+  }
+});
+it("restores keyboard focus only on an explicit request for a visible, uncovered desktop", async () => {
+  vi.mocked(invoke).mockClear();
+  const host = document.createElement("div");
+  host.getBoundingClientRect = () => new DOMRect(0, 78, 800, 600);
+  const d = desktop(host, 14);
+  try {
+    await d.start(1, config, null, vi.fn());
+    d.focus();
+    await Promise.resolve();
+    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
+      target: [14, 1],
+      rect: [0, 78, 800, 600],
+      focus: true,
+    });
+    d.cover(true);
+    await Promise.resolve();
+    d.focus();
+    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
+      target: [14, 1],
+      rect: [0, 0, 0, 0],
+    });
+    d.cover(false);
+    await Promise.resolve();
+    expect(invoke).toHaveBeenLastCalledWith("rdp_view", {
+      target: [14, 1],
+      rect: [0, 78, 800, 600],
+    });
+  } finally {
+    await d.close();
+  }
+});
+it("cancels a pending modal paint when dismissed before the second frame", async () => {
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockClear();
+  const host = document.createElement("div");
+  host.getBoundingClientRect = () => new DOMRect(0, 78, 800, 600);
+  const d = desktop(host, 15);
+  try {
+    await d.start(1, config, null, vi.fn());
+    d.cover(false, "modal");
+    await Promise.resolve();
+    await vi.advanceTimersToNextFrame();
+    d.focus();
+    d.cover(false);
+    await vi.advanceTimersByTimeAsync(70);
+    const calls = vi
+      .mocked(invoke)
+      .mock.calls.filter(([cmd]) => cmd === "rdp_view");
+    expect(calls).toEqual([
+      ["rdp_view", { target: [15, 1], rect: [0, 0, 0, 0], modal: true }],
+      ["rdp_view", { target: [15, 1], rect: [0, 78, 800, 600] }],
+    ]);
+  } finally {
+    await d.close();
+    vi.useRealTimers();
   }
 });

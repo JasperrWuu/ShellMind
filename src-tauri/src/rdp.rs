@@ -20,6 +20,7 @@ unsafe extern "C" {
         follow_window: bool,
     ) -> i32;
     fn sm_state(d: *mut c_void) -> i32;
+    fn sm_focus(d: *mut c_void);
     fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32, clip: *const i32) -> i32;
     fn sm_preview(
         d: *mut c_void,
@@ -51,7 +52,7 @@ impl Desktop {
             let frame = unsafe { &mut *context.cast::<Vec<u8>>() };
             let len = w as usize * h as usize * 4;
             frame.reserve_exact(12 + len);
-            frame.extend_from_slice(&[0; 4]); // connection state, filled after hiding
+            frame.extend_from_slice(&[0; 4]); // connection state, filled after capture
             frame.extend_from_slice(&w.to_le_bytes());
             frame.extend_from_slice(&h.to_le_bytes());
             frame.extend_from_slice(unsafe { std::slice::from_raw_parts(rgba, len) });
@@ -170,17 +171,24 @@ pub async fn rdp_view(
     rect: [i32; 4],
     clip: Option<MenuClip>,
     modal: Option<bool>,
+    focus: Option<bool>,
 ) -> Result<InvokeResponseBody> {
     ui(window, move |_| {
         DESKTOPS.with(|map| {
             let map = map.borrow();
             let d = map.get(&target).ok_or("远程桌面已关闭")?;
-            let mut frame = Vec::new();
-            if modal == Some(true) && rect == [0; 4] {
-                frame = d.preview();
-            }
-            d.place(rect, clip)?;
+            // Capture is a read, not a hide. The webview acknowledges the
+            // painted canvas with a separate zero-size placement.
+            let mut frame = if modal == Some(true) && rect == [0; 4] {
+                d.preview()
+            } else {
+                d.place(rect, clip)?;
+                Vec::new()
+            };
             let state = unsafe { sm_state(d.0) };
+            if focus == Some(true) && state == 1 && rect[2] > 0 && rect[3] > 0 && clip.is_none() {
+                unsafe { sm_focus(d.0) };
+            }
             if frame.is_empty() {
                 Ok(InvokeResponseBody::Json(state.to_string()))
             } else {

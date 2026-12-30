@@ -321,8 +321,10 @@ export function session(initial: Profile, bridge?: InputBridge) {
           secret,
           (value, error) => {
             if (attempt !== dest.attempt || state.status === "正在断开") return;
-            if (value === 1) state.status = "已连接";
-            else ended(error);
+            if (value === 1) {
+              state.status = "已连接";
+              if (bridge?.active(id)) rdp.focus();
+            } else ended(error);
           },
           saved,
         )
@@ -473,6 +475,10 @@ export function session(initial: Profile, bridge?: InputBridge) {
     stop,
     focus: () =>
       nextTick(() => {
+        if (profile.config.kind === "RDP") {
+          if (state.status === "已连接" && bridge?.active(id)) rdp.focus();
+          return;
+        }
         layout();
         term?.focus();
       }),

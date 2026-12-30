@@ -86,7 +86,7 @@ it.each(["SSH", "RDP", "Telnet"] as const)(
     await w.findAll("input[type=checkbox]").at(-1)!.setValue(true);
     await w.get("form").trigger("submit");
     expect(submit).toHaveBeenLastCalledWith(initial, "", true);
-    await w.get("input[autofocus]").setValue("new.test");
+    await w.get("input[data-host]").setValue("new.test");
     expect(w.text()).toContain("将清除旧凭据");
     w.unmount();
   },
@@ -208,7 +208,7 @@ it.each([
   "defaults a blank %s name to the live endpoint",
   async (kind, host, expected) => {
     const { w, submit } = form(kind);
-    await w.get("[autofocus]").setValue(host);
+    await w.get("[data-host]").setValue(host);
     await w.get(".save input").setValue(true);
     const field = w.get("input[maxlength]");
     expect(field.attributes("placeholder")).toBe(expected);

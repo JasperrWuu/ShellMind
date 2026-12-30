@@ -3,7 +3,7 @@ import { onMounted, ref, nextTick } from "vue";
 import Icon from "./Icon.vue";
 import { prefs, storageError } from "./appearance";
 import { validCommand, type Quick } from "./keys";
-import { cardKeys } from "./cardKeys";
+import { cardKeys, openCard } from "./cardKeys";
 const props = defineProps<{ slot: number }>();
 const emit = defineEmits<{ close: [] }>();
 const modal = ref<HTMLDialogElement>(),
@@ -13,10 +13,7 @@ const draft = ref(blank());
 function edit(i: number) {
   index.value = i;
   draft.value = { ...(prefs.commands[i] ?? blank()) };
-  if (i >= 0)
-    nextTick(() =>
-      modal.value?.querySelector<HTMLInputElement>("input[type=text]")?.focus(),
-    );
+  nextTick(() => modal.value?.focus({ preventScroll: true }));
 }
 function back() {
   if (props.slot === -1 && index.value >= 0) edit(-1);
@@ -37,11 +34,13 @@ function remove() {
 }
 onMounted(() => {
   edit(props.slot);
-  modal.value?.showModal();
+  openCard(modal.value);
 });
 </script>
 <template>
   <dialog
+    tabindex="-1"
+    autofocus
     ref="modal"
     class="quick-dialog"
     :class="{ overview: index < 0 }"
@@ -86,7 +85,6 @@ onMounted(() => {
           maxlength="32"
           placeholder="查看接口"
           required
-          autofocus
       /></label>
       <label
         >命令描述<input

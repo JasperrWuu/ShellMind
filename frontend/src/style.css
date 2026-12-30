@@ -1,4 +1,6 @@
 :root {
+  --session-focus: var(--brand);
+  --session-tint: var(--selected);
   --selection-motion: var(--selection-duration) cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -53,6 +55,12 @@ button:hover:enabled {
 :focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
+}
+dialog:focus,
+.menu[tabindex="-1"]:focus,
+.trust:focus,
+.search-list:focus {
+  outline: none;
 }
 button:disabled {
   color: var(--disabledInk);
@@ -233,7 +241,7 @@ nav > button {
   border-right: 1px solid var(--line);
 }
 .tab.active {
-  box-shadow: inset 0 2px var(--brand);
+  box-shadow: inset 0 2px var(--session-focus);
   background: var(--paper);
 }
 .tab button:first-child {
@@ -459,6 +467,8 @@ label input:focus,
   color: var(--term-info);
 }
 .dark {
+  --session-focus: #83adb4;
+  --session-tint: #27383f;
   color-scheme: dark;
 }
 .dark .search,
@@ -574,6 +584,7 @@ h2 button {
 }
 .desktop .terminal-host {
   inset: 0;
+  background: var(--paper);
 }
 .desktop .screen > canvas {
   display: block;
@@ -739,6 +750,33 @@ dialog {
 .confirmation p:not([role="alert"], .target) {
   color: var(--muted);
 }
+.repository-path {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--side);
+  border-radius: 7px;
+  padding: 6px 8px 6px 12px;
+  margin-top: 14px;
+}
+.confirmation .repository-path .target {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.open-repository {
+  flex: none;
+  color: var(--accent);
+  gap: 6px;
+  padding: 6px;
+  font-size: 13px;
+}
+.open-repository :is(i, svg) {
+  width: 16px;
+  height: 16px;
+}
 .confirmation .version {
   margin: 4px 0 0 40px;
   user-select: text;
@@ -817,11 +855,11 @@ article footer > :not(.endpoint) {
   pointer-events: none;
   position: absolute;
   inset: 0;
-  box-shadow: inset 0 0 0 1px var(--brand);
+  box-shadow: inset 0 0 0 1px var(--session-focus);
   z-index: 2;
 }
 .cell.focused footer {
-  background: color-mix(in srgb, var(--selected) 60%, var(--side));
+  background: color-mix(in srgb, var(--session-tint) 60%, var(--side));
 }
 .separator {
   position: absolute;
@@ -852,8 +890,8 @@ article footer > :not(.endpoint) {
 }
 .separator:hover:before,
 .separator:active:before {
-  background: var(--brand);
-  box-shadow: 0 0 0 1px var(--brand);
+  background: var(--session-focus);
+  box-shadow: 0 0 0 1px var(--session-focus);
 }
 .cell .notice {
   max-height: 75%;
@@ -896,7 +934,7 @@ nav .nav-tool {
   border-radius: 6px;
   box-shadow:
     0 4px 14px #211a1430,
-    inset 0 2px var(--brand);
+    inset 0 2px var(--session-focus);
   color: var(--ink);
 }
 .drop-preview {
@@ -914,10 +952,25 @@ nav .nav-tool {
   width: 100%;
   height: 100%;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--brand) 18%, transparent);
+  background: color-mix(in srgb, var(--session-focus) 18%, transparent);
   border: 1px solid var(--accent);
 }
-.sync-hint {
+.dark .drop-preview div {
+  border-color: var(--session-focus);
+}
+.dark .nav-tool[aria-pressed="true"] {
+  color: var(--session-focus);
+  background: var(--session-tint);
+}
+.command-progress {
+  position: absolute;
+  bottom: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 95%;
+  z-index: 3;
+  border-radius: 6px;
+  border: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -928,14 +981,14 @@ nav .nav-tool {
   font-size: 13px;
   flex-wrap: wrap;
 }
-.sync-hint button {
+.command-progress button {
   font-weight: 500;
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
   height: 24px;
 }
-.sync-hint button:hover:enabled {
+.command-progress button:hover:enabled {
   background: color-mix(in srgb, var(--warn) 9%, transparent);
 }
 .term-find {

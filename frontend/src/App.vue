@@ -22,7 +22,7 @@ import { workspace, textTab } from "./workspace";
 import { boxStyle, full } from "./layout";
 import { useInput } from "./input";
 import StatusBar from "./StatusBar.vue";
-import { cardKeys } from "./cardKeys";
+import { cardKeys, cycle, menuKeys, openCard } from "./cardKeys";
 import QuickDialog from "./QuickDialog.vue";
 import { chord, display, matchKey } from "./keys";
 import { flushAppearance, prefs, defaults as defaultLook } from "./appearance";
@@ -190,6 +190,8 @@ async function submit(p: Profile, secret: string | null, save: boolean) {
             id === current.value?.id &&
             !menu.value &&
             !form.value &&
+            !mode.value &&
+            !hasQuick.value &&
             !settings.value,
         },
       );
@@ -232,6 +234,18 @@ async function showInfo(action: "about" | "repository") {
     if (mode.value === action) error.value = String(e);
   }
 }
+async function openRepository() {
+  if (busy.value || mode.value !== "repository") return;
+  busy.value = true;
+  error.value = "";
+  try {
+    await invoke("open_repository");
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
 function libraryMenu(e: MouseEvent) {
   if (e.defaultPrevented || (e.target as HTMLElement).closest("input")) return;
   popup(e);
@@ -249,8 +263,6 @@ function editFolder(
   selectedFolder.value = f;
   rename.value = f[2];
   show(action);
-  if (action === "rename")
-    nextTick(() => dialog.value?.querySelector("input")?.select());
 }
 const selection = ref("");
 function checkPaste(e: ClipboardEvent) {
@@ -672,6 +684,13 @@ function hotkey(e: KeyboardEvent) {
     return;
   const key = chord(e),
     t = current.value;
+  if (
+    t?.profile.config.kind === "RDP" &&
+    live(t) &&
+    !menu.value &&
+    (!el || el === document.body || el.closest(".desktop,.tab.active"))
+  )
+    return;
   const inText = !!t && textTab(t) && !el?.closest("aside,.menu,header");
   const slot = /^Alt\+\d$/.test(key) ? (Number(key.slice(-1)) + 9) % 10 : -1;
   let action = matchKey(
@@ -726,11 +745,7 @@ function popup(e: MouseEvent, t?: Session) {
     "--y": (keyboard ? anchor.bottom + 4 : e.clientY + 8) + "px",
   };
   menu.value = t ? "tab" : "new";
-  nextTick(() =>
-    popupMenu.value
-      ?.querySelector<HTMLButtonElement>("button:enabled")
-      ?.focus(),
-  );
+  nextTick(() => popupMenu.value?.focus({ preventScroll: true }));
 }
 function show(action: string, t?: Session) {
   menu.value = "";
@@ -738,12 +753,7 @@ function show(action: string, t?: Session) {
   mode.value = action;
   error.value = "";
 
-  if (!dialog.value?.open) dialog.value?.showModal();
-  nextTick(() =>
-    dialog.value
-      ?.querySelector<HTMLButtonElement>(".primary:enabled, .cancel:only-child")
-      ?.focus(),
-  );
+  openCard(dialog.value);
 }
 function dismiss() {
   dialog.value?.close();
@@ -779,7 +789,7 @@ const prompts = {
   exit: ["退出 ShellMind？", "退出", ""],
   close: ["关闭会话标签？", "关闭", ""],
   disconnect: ["断开当前连接？", "断开连接", "Unplug"],
-  repository: ["管理仓库", "选择文件夹", "FolderOpen"],
+  repository: ["管理仓库", "更换位置", "FolderOpen"],
   about: ["ShellMind", "复制版本号", ""],
   error: ["提示", "", "CircleAlert"],
 };
@@ -800,7 +810,7 @@ watch(
     if (!document.querySelector("dialog[open]"))
       current.value?.host
         .closest(".pane")
-        ?.querySelector<HTMLButtonElement>(".trust .cancel")
+        ?.querySelector<HTMLElement>(".trust")
         ?.focus();
   },
 );
@@ -932,7 +942,17 @@ function leaveMenu(e: FocusEvent) {
     menu.value = "";
 }
 let unlisten: ReturnType<typeof win.onCloseRequested>;
+let unlistenFocus: ReturnType<typeof win.onFocusChanged> | undefined;
 onMounted(() => {
+  unlistenFocus = win.onFocusChanged?.(({ payload: focused }) => {
+    const t = current.value;
+    if (
+      focused &&
+      t?.profile.config.kind === "RDP" &&
+      !document.activeElement?.closest("input,textarea,.picker,.menu,dialog")
+    )
+      t.focus();
+  });
   refresh().catch(showError);
   unlisten = win.onCloseRequested((e) => {
     e.preventDefault();
@@ -946,6 +966,7 @@ onUnmounted(() => {
   window.removeEventListener("keydown", shortcut);
   clearTimeout(timer);
   unlisten?.then((stop) => stop());
+  unlistenFocus?.then((stop) => stop());
 });
 function shortcut(e: KeyboardEvent) {
   if (
@@ -970,17 +991,11 @@ function shortcut(e: KeyboardEvent) {
     else current.value?.focus();
   }
   if (menu.value && ["ArrowDown", "ArrowUp"].includes(e.key)) {
-    e.preventDefault();
-    if (menu.value === "find")
+    if (menu.value === "find") {
+      e.preventDefault();
       return found.value?.focus(e.key === "ArrowDown" ? 0 : -1);
-    const list = Array.from(
-      popupMenu.value?.querySelectorAll<HTMLButtonElement>("button:enabled") ??
-        [],
-    );
-    const i = list.indexOf(document.activeElement as HTMLButtonElement);
-    list[
-      (i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length
-    ]?.focus();
+    }
+    if (popupMenu.value) cycle(e, popupMenu.value);
   }
 }
 </script>
@@ -993,7 +1008,12 @@ function shortcut(e: KeyboardEvent) {
   >
     <header data-tauri-drag-region>
       <img :src="logo" alt="" width="25" height="25" />ShellMind
-      <div class="search" @pointerdown.stop @focusout="leaveMenu">
+      <div
+        class="search"
+        @keydown="menu === 'find' && menuKeys($event)"
+        @pointerdown.stop
+        @focusout="leaveMenu"
+      >
         <Icon name="Search" /><input
           v-model="search"
           aria-label="搜索已保存的会话"
@@ -1206,7 +1226,14 @@ function shortcut(e: KeyboardEvent) {
               v-if="split && !zoomed"
               class="nav-tool"
               :aria-pressed="synced"
-              :title="hint('同步输入', 'sync')"
+              :title="
+                hint(
+                  synced
+                    ? '关闭同步输入 · ' + visible.length + ' 个会话'
+                    : '开启同步输入',
+                  'sync',
+                )
+              "
               aria-label="同步输入"
               @click="toggleBroadcast"
             >
@@ -1251,24 +1278,18 @@ function shortcut(e: KeyboardEvent) {
           </button>
         </div>
 
-        <div
-          v-if="synced || (running && (running.count > 1 || paused))"
-          class="sync-hint"
-          role="status"
-        >
-          <Icon :name="synced ? 'Broadcast' : 'SquareTerminal'" />
-          <template v-if="synced"
-            >同步输入 · {{ visible.length }} 个会话
-            <button @click="toggleBroadcast">关闭同步</button></template
+        <div class="stage" v-show="current" ref="stage">
+          <div
+            v-if="running && (running.count > 1 || paused)"
+            class="command-progress"
+            role="status"
           >
-          <template v-if="running"
-            >{{ running.name }} · {{ running.index }} / {{ running.count }}
+            {{ running.name }} · {{ running.index }} / {{ running.count }}
             <template v-if="paused"
               >等待交互 <button @click="resume">继续发送</button></template
-            ><button @click="stopCommand">停止发送</button></template
-          >
-        </div>
-        <div class="stage" v-show="current" ref="stage">
+            >
+            <button @click="stopCommand">停止发送</button>
+          </div>
           <div
             v-for="t in tabs"
             :key="t.id"
@@ -1296,6 +1317,7 @@ function shortcut(e: KeyboardEvent) {
               <div
                 v-if="searching && current === t"
                 class="term-find"
+                @keydown="menuKeys"
                 @keydown.esc.stop="closeSearch"
               >
                 <input
@@ -1363,6 +1385,8 @@ function shortcut(e: KeyboardEvent) {
       "
       ref="popupMenu"
       class="menu context"
+      tabindex="-1"
+      @keydown="menuKeys"
       :style="pos"
       @pointerdown.stop
       @focusout="leaveMenu"
@@ -1402,7 +1426,7 @@ function shortcut(e: KeyboardEvent) {
           @click="toggleLog(chosen)"
         >
           <Icon name="LogFile" />{{
-            chosen.state.logPath ? "停止日志记录" : "日志记录"
+            chosen.state.logPath ? "关闭日志记录" : "开启日志记录"
           }}
         </button>
       </template>
@@ -1458,7 +1482,7 @@ function shortcut(e: KeyboardEvent) {
           @click="toggleLog(chosen)"
         >
           <Icon name="LogFile" />{{
-            chosen.state.logPath ? "停止日志记录" : "日志记录"
+            chosen.state.logPath ? "关闭日志记录" : "开启日志记录"
           }}
         </button>
         <template v-if="textTab(chosen) && tabs.filter(textTab).length > 1">
@@ -1555,6 +1579,8 @@ function shortcut(e: KeyboardEvent) {
     </div>
     <dialog
       ref="dialog"
+      tabindex="-1"
+      autofocus
       @keydown="cardKeys"
       class="confirmation"
       :class="{
@@ -1582,9 +1608,19 @@ function shortcut(e: KeyboardEvent) {
       </h2>
       <p v-if="mode === 'about'" class="version">版本 {{ details || "…" }}</p>
       <template v-else-if="mode === 'repository'">
-        <p>此处保存会话、加密凭据、SSH 信任记录和外观设置。</p>
-        <p class="target">{{ details || "正在读取仓库位置…" }}</p>
-        <p>选定新位置后立即复制并切换。原仓库保留为备份。</p>
+        <p>此处保存会话、加密凭据、SSH 信任记录、设置和日志。</p>
+        <div class="repository-path">
+          <p class="target">{{ details || "正在读取仓库位置…" }}</p>
+          <button
+            class="open-repository"
+            :disabled="busy || !details"
+            @click="openRepository"
+            title="在文件资源管理器中打开仓库"
+          >
+            <Icon name="FolderOpen" />打开文件夹
+          </button>
+        </div>
+        <p>更换位置时复制数据库，原有日志留在原目录。</p>
       </template>
       <label v-else-if="mode === 'rename'"
         >文件夹名称

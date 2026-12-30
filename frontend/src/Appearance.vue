@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { cardKeys } from "./cardKeys";
+import { cardKeys, openCard } from "./cardKeys";
 import { onMounted, ref, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import SegmentedControl from "./SegmentedControl.vue";
@@ -81,7 +81,7 @@ function remove() {
   pending.value = null;
 }
 onMounted(async () => {
-  modal.value?.showModal();
+  openCard(modal.value);
   try {
     const names = await invoke<string[]>("local_fonts");
     fontList.value = names.filter(validFont);
@@ -93,6 +93,8 @@ onMounted(async () => {
 </script>
 <template>
   <dialog
+    tabindex="-1"
+    autofocus
     @keydown="cardKeys"
     ref="modal"
     class="appearance"

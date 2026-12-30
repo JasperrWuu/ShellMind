@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="T extends string | number">
+import { menuKeys } from "./cardKeys";
 import { computed, nextTick, onUnmounted, ref } from "vue";
 import Icon from "./Icon.vue";
 
@@ -116,7 +117,9 @@ async function show() {
   const active = picker.value?.querySelector<HTMLButtonElement>(
     '[aria-selected="true"]',
   );
-  (search.value ?? active)?.focus({ preventScroll: true });
+  picker.value
+    ?.querySelector<HTMLElement>(".locations")
+    ?.focus({ preventScroll: true });
   active?.scrollIntoView({ block: "nearest" });
 }
 function navigate(event: KeyboardEvent) {
@@ -200,7 +203,13 @@ async function addItem() {
       <span>{{ current?.label ?? selected }}</span>
       <Icon v-if="!sidebar" :name="open ? 'ChevronUp' : 'ChevronDown'" />
     </button>
-    <div v-if="open" class="menu locations" :style="position">
+    <div
+      v-if="open"
+      class="menu locations"
+      tabindex="-1"
+      @keydown="menuKeys"
+      :style="position"
+    >
       <template v-if="!creating">
         <input
           v-if="searchable"
@@ -423,11 +432,10 @@ async function addItem() {
 .sidebar .location:focus-visible {
   outline: 1px solid var(--accent);
 }
-.locations [role="option"][aria-selected="false"]:hover:enabled {
+.locations [role="option"]:hover:enabled {
   background: var(--hover);
 }
-.locations [role="option"][aria-selected="true"] {
-  background: var(--selected);
+.locations [role="option"][aria-selected="true"] i:last-child {
   color: var(--accent);
 }
 </style>

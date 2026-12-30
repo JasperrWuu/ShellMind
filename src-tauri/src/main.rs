@@ -211,6 +211,7 @@ fn main() {
             load_appearance,
             save_appearance,
             repository_path,
+            open_repository,
             relocate_repository,
             ports,
             local_fonts,

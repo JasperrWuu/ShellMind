@@ -36,7 +36,10 @@ vi.mock("../src/terminal", () => ({
       tabIndex: -1,
     }),
     rdp: { cover },
-    state: { status: "已连接" },
+    state: { status: "已连接", logPath: "" },
+    async toggleLog() {
+      return (this.state.logPath = this.state.logPath ? "" : "FW.txt");
+    },
     focus() {
       this.host.focus();
     },
@@ -294,7 +297,7 @@ it("filters the sidebar by folder without changing the tree or repeating address
   expect(names()).toEqual(["FW2", "FW1"]);
   w.unmount();
 });
-it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P", async () => {
+it("reserves shortcuts for a live desktop and allows deliberate local search", async () => {
   const profile = {
     ...defaults("RDP", 1),
     name: "PC",
@@ -312,10 +315,18 @@ it("reopens a protected RDP session and keeps its desktop visible during Ctrl+P"
   await flushPromises();
   expect(w.find(".connect").exists()).toBe(false);
   expect(connect).toHaveBeenLastCalledWith(null);
-  window.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "p", ctrlKey: true }),
-  );
+  for (const key of ["p", ",", "w"]) {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        ctrlKey: true,
+        shiftKey: key === "w",
+      }),
+    );
+  }
   await flushPromises();
+  expect(w.find(".results,dialog[open]").exists()).toBe(false);
+  await w.get(".search input").trigger("focus");
   expect(cover).toHaveBeenLastCalledWith(false, w.get(".results").element);
   await w.get(".search input").trigger("focusout");
   expect(cover).toHaveBeenLastCalledWith(false, null);
@@ -419,6 +430,8 @@ it("cycles Tab only through fields and submits an open connection with Enter", a
     await w.findAll("section button")[2].trigger("click");
     const inputs = w.findAll(".connect input:not([type=checkbox])");
     await inputs[0].setValue("demo.example");
+    expect(document.activeElement).toBe(w.get(".connect").element);
+    await w.get(".connect").trigger("keydown", { key: "Tab" });
     expect(document.activeElement).toBe(inputs[0].element);
     await inputs[0].trigger("keydown", { key: "Tab" });
     expect(document.activeElement).toBe(inputs[1].element);
@@ -439,7 +452,7 @@ it("saves credentials separately from the profile and connects using the stored 
   const w = mount(App);
   await flushPromises();
   await w.findAll("section button")[1].trigger("click");
-  await w.get(".connect input[autofocus]").setValue("local.test");
+  await w.get(".connect input[data-host]").setValue("local.test");
   await w.get("[data-secret]").setValue("demo-only");
   await w.get(".save input").setValue(true);
   await w.get("input[maxlength]").setValue("Firewall");
@@ -606,6 +619,23 @@ it("has a version dialog and repository action independent of the folder scope",
     await w.get(".manage").trigger("click");
     await flushPromises();
     expect(w.get(".confirmation .target").text()).toBe("D:/test-data");
+    const card = w.get(".confirmation");
+    expect(document.activeElement).toBe(card.element);
+    await card.trigger("keydown", { key: "Enter" });
+    expect(invoke).toHaveBeenLastCalledWith("repository_path");
+    await card.trigger("keydown", { key: "Tab" });
+    expect(document.activeElement).toBe(w.get(".open-repository").element);
+    await w
+      .get(".open-repository")
+      .trigger("keydown", { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(
+      w.get(".confirmation .primary").element,
+    );
+    await w.get(".confirmation .primary").trigger("keydown", { key: "Tab" });
+    expect(document.activeElement).toBe(w.get(".open-repository").element);
+    await w.get(".open-repository").trigger("click");
+    await flushPromises();
+    expect(invoke).toHaveBeenLastCalledWith("open_repository");
     vi.mocked(invoke).mockRejectedValueOnce("busy");
     await restoreAppearance();
     await w.get(".confirmation .primary").trigger("click");
@@ -702,6 +732,38 @@ it("keeps a scrollable font list open on dialog focus reset and slides the share
       w.get<HTMLElement>(".segments").element.style.getPropertyValue("--index"),
     ).toBe("2");
     await w.get(".appearance .reset").trigger("click");
+  } finally {
+    w.unmount();
+  }
+});
+it("starts menus without a selected item, cycles enabled options, and reflects the manual log switch", async () => {
+  const w = mount(App, { attachTo: document.body });
+  try {
+    await flushPromises();
+    await w.get("section button").trigger("click");
+    await w.get(".connect form").trigger("submit");
+    await flushPromises();
+    await w.get(".screen").trigger("contextmenu");
+    await flushPromises();
+    const menu = w.get(".context");
+    expect(document.activeElement).toBe(menu.element);
+    const enabled = menu.findAll("button:enabled");
+    expect(enabled[0].text()).toContain("粘贴");
+    expect(enabled.at(-1)!.text()).toContain("开启日志记录");
+    await menu.trigger("keydown", { key: "Tab" });
+    expect(document.activeElement).toBe(enabled[0].element);
+    await enabled[0].trigger("keydown", { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(enabled.at(-1)!.element);
+    await enabled.at(-1)!.trigger("keydown", { key: "Tab" });
+    expect(document.activeElement).toBe(enabled[0].element);
+    await enabled.at(-1)!.trigger("click");
+    await w.get(".tab").trigger("contextmenu");
+    await flushPromises();
+    expect(w.get(".context").text()).toContain("关闭日志记录");
+    await w.get(".context button:nth-child(2)").trigger("click");
+    await w.get(".screen").trigger("contextmenu");
+    await flushPromises();
+    expect(w.get(".context").text()).toContain("开启日志记录");
   } finally {
     w.unmount();
   }
