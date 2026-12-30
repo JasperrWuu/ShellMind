@@ -795,18 +795,19 @@ it("opens each form from the start page and retains the new connection shortcut"
     expect(list.get("h1").text()).toBe("新建会话");
     expect(list.find(".open-saved").exists()).toBe(false);
     const rows = list.findAll("button");
-    const icons = rows.map((row) => row.get(".entry-icon svg").html());
-    expect(new Set(icons).size).toBe(5);
-    expect(rows.map((b) => b.get("span").text())).toEqual([
+    const icons = rows.map((row) => row.get("svg").html());
+    expect(icons).toEqual(
+      w.findAll("aside section button svg").map((svg) => svg.html()),
+    );
+    expect(list.findAll("svg")).toHaveLength(5);
+    expect(rows.map((b) => b.text())).toEqual([
       "本地终端",
       "SSH 连接",
       "Telnet 连接",
       "RDP 远程桌面",
       "串口连接",
     ]);
-    expect(rows[0].get("kbd").text()).toBe("Ctrl + Shift + T");
-    expect(rows[1].find("kbd").exists()).toBe(false);
-    expect(rows[1].find(".arrow").exists()).toBe(true);
+    expect(list.find("kbd, [title], [aria-keyshortcuts]").exists()).toBe(false);
     rows[0].element.focus();
     await rows[0].trigger("keydown", { key: "ArrowUp" });
     expect(document.activeElement).toBe(rows[4].element);
@@ -834,7 +835,7 @@ it("opens each form from the start page and retains the new connection shortcut"
   }
 });
 
-it("reflects shortcut changes and offers search when saved sessions exist", async () => {
+it("keeps custom bindings active without hints on the start page and opens saved sessions", async () => {
   const previous = prefs.bindings;
   vi.mocked(invoke).mockResolvedValueOnce({
     folders: [[1, 0, "Sessions"]],
@@ -849,13 +850,16 @@ it("reflects shortcut changes and offers search when saved sessions exist", asyn
       find: "Ctrl+K",
     };
     await flushPromises();
-    const rows = w.findAll(".welcome button");
-    expect(rows[0].find("kbd").exists()).toBe(false);
-    expect(rows[1].get("kbd").text()).toBe("Ctrl + Alt + S");
-    expect(rows[1].find(".arrow").exists()).toBe(false);
+    const list = w.get(".welcome");
+    expect(list.find("kbd, [title], [aria-keyshortcuts]").exists()).toBe(false);
+    expect(list.text()).not.toContain("Ctrl");
+    await list.trigger("keydown", { key: "s", ctrlKey: true, altKey: true });
+    await flushPromises();
+    expect(w.get(".connect h2").text()).toContain("SSH");
+    await w.get(".connect .cancel").trigger("click");
     const saved = w.get(".welcome .open-saved");
-    expect(saved.find(".entry-icon svg").exists()).toBe(true);
-    expect(saved.get("kbd").text()).toBe("Ctrl + K");
+    expect(saved.findAll("svg")).toHaveLength(1);
+    expect(saved.text()).toBe("已保存的会话");
     await saved.trigger("click");
     await flushPromises();
     expect(document.activeElement).toBe(w.get(".search input").element);
