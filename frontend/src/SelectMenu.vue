@@ -17,6 +17,8 @@ const props = defineProps<{
   sidebar?: boolean;
   searchable?: boolean;
   inline?: boolean;
+  compact?: boolean;
+  manageLabel?: string;
   create?: {
     noun: string;
     copy?: boolean;
@@ -66,14 +68,17 @@ function place(event?: Event) {
           (props.create || props.searchable ? 56 : 14),
       ) && above > below;
   position.value = {
-    ...(props.sidebar
+    ...(props.sidebar || props.compact
       ? { left: r.left + "px" }
       : { right: innerWidth - r.right + "px" }),
-    width: props.sidebar
-      ? "calc(var(--sidebar-width) - 21px)"
-      : Math.min(Math.max(props.create ? 274 : 0, r.width), r.right - 8) + "px",
-    maxHeight: Math.max(80, flip ? above : below) + "px",
-    ...(flip
+    width: props.compact
+      ? Math.min(248, innerWidth - r.left - 12) + "px"
+      : props.sidebar
+        ? "calc(var(--sidebar-width) - 21px)"
+        : Math.min(Math.max(props.create ? 274 : 0, r.width), r.right - 8) +
+          "px",
+    maxHeight: Math.max(80, flip || props.manageLabel ? above : below) + "px",
+    ...(flip || props.manageLabel
       ? { bottom: innerHeight - r.top + 6 + "px" }
       : { top: r.bottom + 6 + "px" }),
   };
@@ -184,8 +189,13 @@ async function addItem() {
 </script>
 
 <template>
-  <div ref="picker" class="picker" :class="{ sidebar }" @keydown="navigate">
-    <span v-if="!sidebar && !inline">{{ label }}</span>
+  <div
+    ref="picker"
+    class="picker"
+    :class="{ sidebar, compact }"
+    @keydown="navigate"
+  >
+    <span v-if="!sidebar && !inline && !compact">{{ label }}</span>
     <button
       ref="trigger"
       type="button"
@@ -201,7 +211,10 @@ async function addItem() {
       <Icon v-if="sidebar" name="ChevronsUpDown" />
       <Icon v-else-if="current?.icon" :name="current.icon" />
       <span>{{ current?.label ?? selected }}</span>
-      <Icon v-if="!sidebar" :name="open ? 'ChevronUp' : 'ChevronDown'" />
+      <Icon
+        v-if="!sidebar"
+        :name="open || manageLabel ? 'ChevronUp' : 'ChevronDown'"
+      />
     </button>
     <div
       v-if="open"
@@ -245,14 +258,16 @@ async function addItem() {
         </div>
         <button
           type="button"
-          v-if="sidebar"
+          v-if="sidebar || manageLabel"
           class="add manage"
           @click="
             close();
             emit('manage');
           "
         >
-          <Icon name="FolderOpen" />管理仓库
+          <Icon :name="manageLabel ? 'Settings' : 'FolderOpen'" />{{
+            manageLabel || "管理仓库"
+          }}
         </button>
         <button
           type="button"
@@ -416,7 +431,8 @@ async function addItem() {
   flex: 1;
   min-width: 0;
 }
-.sidebar .location {
+.sidebar .location,
+.compact .location {
   margin: 0;
   height: 28px;
   gap: 6px;
@@ -426,9 +442,19 @@ async function addItem() {
   border: 0;
   box-shadow: none;
 }
+.compact .location {
+  width: fit-content;
+  max-width: 100%;
+}
+.compact [role="option"][aria-selected="true"] {
+  color: var(--accent);
+  background: var(--selected);
+}
+.compact .location:is(:hover:enabled, :focus-visible, [aria-expanded="true"]),
 .sidebar .location:is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: var(--hover);
 }
+.compact .location:focus-visible,
 .sidebar .location:focus-visible {
   outline: 1px solid var(--accent);
 }

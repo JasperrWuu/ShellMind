@@ -95,7 +95,15 @@ header > button {
 .toggle {
   margin-left: auto;
   position: relative;
-  width: 66px;
+  width: 36px;
+}
+.agent-toggle {
+  margin-left: 0;
+  width: 54px;
+  padding-right: 18px;
+}
+.toggle:not(.agent-toggle)::after {
+  display: none;
 }
 header .toggle i {
   display: grid;
@@ -133,7 +141,7 @@ header .quit:hover:enabled {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  width: min(460px, 100% - 420px);
+  width: min(460px, 100% - 498px);
   border-radius: 6px;
   border: 1px solid #d8d6cc;
   background: var(--paper);
@@ -164,6 +172,18 @@ aside {
   flex: none;
   width: var(--sidebar-width);
   border-right: 1px solid var(--line);
+}
+.with-agent aside {
+  --available: calc(100vw - 650px);
+  width: min(var(--sidebar-width), var(--available));
+}
+.with-agent aside[inert] {
+  margin-left: calc(-1 * min(var(--sidebar-width), var(--available)));
+}
+@media (max-width: 1010px) {
+  .with-agent aside {
+    --available: max(180px, 100vw - 610px);
+  }
 }
 aside[inert] {
   margin-left: calc(-1 * var(--sidebar-width));

@@ -3,6 +3,7 @@ import {
   ref,
   shallowRef,
   nextTick,
+  onBeforeMount,
   onMounted,
   onUnmounted,
   computed,
@@ -17,6 +18,7 @@ import logo from "../../ShellMind-MVP/03-Assets/ShellMind-Cat.svg";
 
 import Connect from "./Connect.vue";
 import Appearance from "./Appearance.vue";
+import AgentPanel from "./AgentPanel.vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { workspace, textTab } from "./workspace";
 import { boxStyle, full } from "./layout";
@@ -193,7 +195,9 @@ async function submit(p: Profile, secret: string | null, save: boolean) {
             !form.value &&
             !mode.value &&
             !hasQuick.value &&
-            !settings.value,
+            !settings.value &&
+            !agentModal.value &&
+            !document.activeElement?.closest(".agent"),
         },
       );
       tabs.value = [...tabs.value, created];
@@ -305,7 +309,9 @@ async function terminalAction(
   const attempt = t.attempt(),
     targets = recipients();
   try {
-    const value = await invoke<string>(localIp ? "usg0_ipv4" : "clipboard_text");
+    const value = await invoke<string>(
+      localIp ? "usg0_ipv4" : "clipboard_text",
+    );
     if (
       current.value !== t ||
       attempt !== t.attempt() ||
@@ -363,6 +369,17 @@ const side = ref(true),
   width = ref(258),
   search = ref(""),
   error = ref("");
+const agentVisible = ref(innerWidth > 1010);
+const agentModal = ref(false);
+function toggleAgent() {
+  agentVisible.value = !agentVisible.value;
+  if (agentVisible.value && innerWidth <= 1010) side.value = false;
+  if (!agentVisible.value) current.value?.focus();
+}
+function toggleSide() {
+  side.value = !side.value;
+  if (side.value && innerWidth <= 1010) agentVisible.value = false;
+}
 const dialog = ref<HTMLDialogElement>(),
   newTab = ref<HTMLButtonElement>(),
   results = ref<HTMLElement>(),
@@ -536,7 +553,7 @@ function runAction(action: string, t?: Session) {
     return;
   }
   if (action === "side") {
-    side.value = !side.value;
+    toggleSide();
     return;
   }
   if (action === "bar") {
@@ -671,6 +688,8 @@ function runAction(action: string, t?: Session) {
 // Capture before xterm's textarea handler so shortcuts never also reach a device.
 function hotkey(e: KeyboardEvent) {
   if (
+    agentModal.value ||
+    (e.target instanceof HTMLElement && e.target.closest(".agent")) ||
     e.defaultPrevented ||
     e.isComposing ||
     mode.value ||
@@ -855,7 +874,10 @@ watch(
   async (pending) => {
     if (!pending) return;
     await nextTick();
-    if (!document.querySelector("dialog[open]"))
+    if (
+      !document.querySelector("dialog[open]") &&
+      !document.activeElement?.closest(".agent")
+    )
       current.value?.host
         .closest(".pane")
         ?.querySelector<HTMLElement>(".trust")
@@ -863,10 +885,14 @@ watch(
   },
 );
 watch(
-  [tabs, current, mode, menu, form, settings, hasQuick],
+  [tabs, current, mode, menu, form, settings, hasQuick, agentModal],
   () => {
     const overlay =
-      form.value || settings.value || mode.value || hasQuick.value
+      form.value ||
+      settings.value ||
+      mode.value ||
+      hasQuick.value ||
+      agentModal.value
         ? "modal"
         : menu.value === "find"
           ? results.value
@@ -985,6 +1011,7 @@ function leaveMenu(e: FocusEvent) {
 }
 let unlisten: ReturnType<typeof win.onCloseRequested>;
 let unlistenFocus: ReturnType<typeof win.onFocusChanged> | undefined;
+onBeforeMount(() => refresh().catch(showError));
 onMounted(() => {
   unlistenFocus = win.onFocusChanged?.(({ payload: focused }) => {
     const t = current.value;
@@ -995,7 +1022,6 @@ onMounted(() => {
     )
       t.focus();
   });
-  refresh().catch(showError);
   unlisten = win.onCloseRequested((e) => {
     e.preventDefault();
     void requestExit();
@@ -1012,6 +1038,7 @@ onUnmounted(() => {
 });
 function shortcut(e: KeyboardEvent) {
   if (
+    agentModal.value ||
     mode.value ||
     form.value ||
     settings.value ||
@@ -1092,7 +1119,17 @@ function shortcut(e: KeyboardEvent) {
         :class="{ collapsed: !side }"
         :title="hint('切换连接栏', 'side')"
         :aria-expanded="side"
-        @click="side = !side"
+        @click="toggleSide"
+      >
+        <Icon name="PanelLeftClose" />
+      </button>
+      <button
+        class="toggle agent-toggle"
+        :class="{ collapsed: agentVisible }"
+        title="切换 AI 助手栏"
+        aria-label="切换 AI 助手栏"
+        :aria-expanded="agentVisible"
+        @click="toggleAgent"
       >
         <Icon name="PanelLeftClose" />
       </button>
@@ -1104,7 +1141,7 @@ function shortcut(e: KeyboardEvent) {
         <Icon name="X" />
       </button>
     </header>
-    <main>
+    <main :class="{ 'with-agent': agentVisible }">
       <aside
         :inert="side ? undefined : true"
         :style="{ '--sidebar-width': 'min(' + width + 'px, 50vw)' }"
@@ -1414,6 +1451,23 @@ function shortcut(e: KeyboardEvent) {
           {{ ghost.label }}
         </div>
       </article>
+      <AgentPanel
+        v-show="agentVisible"
+        v-model:modal="agentModal"
+        :blocked="
+          !!(
+            synced ||
+            running ||
+            mode ||
+            form ||
+            settings ||
+            hasQuick ||
+            !agentVisible
+          )
+        "
+        :tabs="tabs"
+        :current="current"
+      />
     </main>
     <div
       v-if="

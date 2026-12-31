@@ -11,9 +11,11 @@ flowchart TD
     UI["Vue 工作区与表单"] --> Bridge["Tauri 桌面入口"]
     Term["xterm.js 终端视图"] --> Bridge
     Bridge --> API["Rust 会话接口"]
-    Tool["内置工具或模拟调用方"] --> WS["工作区 · 固定目标与汇总结果"]
-    WS --> API
-    WS --> View["视图快照接口"]
+    UI --> Assistant["助手 · 本地预览与逐台审核"]
+    Assistant -->|读取快照或确认后发送| Term
+    Assistant -->|提交问题与预览内容| Agent["Tauri 模型请求"]
+    Agent --> Store
+    Agent --> Provider["用户配置的 Chat Completions 接口"]
     API --> Catalog["会话目录 · 查找、创建、去重"]
     Catalog --> Driver["单会话任务 · 独占状态和写入"]
     Driver --> IO["ConPTY / SSH / Telnet / Serial"]
@@ -22,7 +24,7 @@ flowchart TD
     Bridge --> RDP["Windows 内嵌远程桌面控件"]
 ```
 
-箭头表示调用或依赖。桌面入口为核心注入输出通道和视图快照接口的实现，测试注入替身。事件和字节可沿相反方向返回。依赖关系不能反转成核心主动引用 Tauri 或 Vue。
+箭头表示调用或依赖。桌面入口向核心提供输出通道，事件和字节可沿相反方向返回。助手通过文本会话的视图接口读取 xterm.js 已解析的内容。Rust 核心不引用 Tauri 或 Vue。
 
 ### 选型与代价
 
@@ -73,9 +75,10 @@ ShellMind/
 | 正在运行的会话、尝试、目标、可用能力 | Rust 会话目录与单会话任务 | 把前端的“在线”标记当成写入许可 |
 | 标签顺序、当前焦点、表单、菜单 | Vue 工作区 | 切换标签触发重连或让异步操作换目标 |
 | 可见字符、回滚历史、选区与滚动位置 | 绑定具体连接尝试的 xterm 实例 | 将字节流复制进响应式状态，或二次解析导致结果不同 |
-| 多会话任务的目标集、授权和有效期 | Rust 工作区 | 自动纳入新标签，或把某设备的权限扩展到另一台 |
+| 助手引用、草稿、核对状态和本批结果 | 当前窗口的 Vue 组件，按会话号和连接尝试号关联 | 将旧回复交给重连后的设备，或随焦点切换目标 |
+| 模型地址、可用模型和 API 密钥 | Rust 仓库模块 | 加载时返回已保存的密钥明文，或把旧密钥交给新地址 |
 
-**组件不得持有协议句柄。** 表单通过 bridge 请求操作，桥接层只做校验、转换和路由，Rust 核心判定规则。工具调用同一业务接口，拿不到终端的键盘通道。视图失效时上报不可用，禁止切换到其他活动标签补数据。
+**组件不得持有协议句柄。** Rust 运行时校验输入目标和序号。助手的人工审核由受信任的桌面前端执行，模型服务没有会话输入接口。视图失效时禁止切换到其他活动标签补数据。
 
 ## 协议能力
 
@@ -89,6 +92,12 @@ ShellMind/
 
 协议实现只暴露支持的操作。普通读写、取消和关闭共用约定，SSH 信任挑战、串口枚举、RDP 控件管理各自有明确入口。Telnet 协商参考 [RFC 854](https://www.rfc-editor.org/rfc/rfc854)，SSH 接入先验证 [russh 客户端回调](https://docs.rs/russh/latest/russh/client/trait.Handler.html)。
 
+## 助手与文本会话
+
+1. **本地取样**。[`AgentContext.vue`](../frontend/src/AgentContext.vue) 通过文本会话接口读取最多 8 个会话的最近输出，也可以从助手加号引用一个选区。[`agent.ts`](../frontend/src/agent.ts) 保留本轮编号与会话、连接尝试、输出版本和采集时间的对应关系。切换标签不会改写已添加的引用。
+2. **模型请求**。[`AgentPanel.vue`](../frontend/src/AgentPanel.vue) 管理窗口内对话。用户发送问题时，[`src-tauri/src/agent.rs`](../src-tauri/src/agent.rs) 的 `ask_agent` 核对已保存的地址和模型，向兼容 Chat Completions 的接口发送问题、选定内容和有限历史。`load_agent`、`save_agent` 读写模型配置，`stop_agent` 按请求 ID 取消等待。四个入口均不持有协议句柄或订阅设备输出。
+3. **审核和下发**。[`AgentReview.vue`](../frontend/src/AgentReview.vue) 将最新回复中标明目标的配置块对应到本轮引用。用户逐台编辑、核对和勾选后，点击确认才会启动 [`agentDeploy.ts`](../frontend/src/agentDeploy.ts)。各目标并行，每台设备通过 [`Session.input`](../frontend/src/terminal.ts) 原有队列逐行发送，结果按设备记录。用户可再读取原目标的最新输出，预览后自行决定是否提交给模型。详见[多会话协作](session-api.md#多会话协作)与[数据边界](data-security.md#助手与模型服务)。
+
 ## 演进边界
 
-连接版先验证[会话运行时](runtime.md)和[多会话读取](session-api.md)。以后可在 workspace 之上增加任务步骤、AI 对话和工具结果面板。只有独立任务真正需要跨设备依赖、暂停与恢复时才引入编排模块。不同协议适配器之间始终不互相调用。
+计划目录中的 Rust `workspace/`、独立任务授权和跨设备依赖编排仍属设计方案。当前助手依赖打开的工作区和终端视图，无法离开窗口在后台续跑任务。不同协议适配器之间始终不互相调用。

@@ -2,7 +2,9 @@ use crate::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{net::IpAddr, path::PathBuf};
+mod agent;
 mod credentials;
+pub use agent::AgentConfig;
 mod repository;
 pub use repository::Repository;
 
@@ -155,6 +157,7 @@ impl Store {
  INSERT OR IGNORE INTO folders VALUES(1,NULL,'Sessions','sessions');
  CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY AUTOINCREMENT,version INTEGER,folder INTEGER REFERENCES folders(id),name TEXT,options TEXT);
  CREATE TABLE IF NOT EXISTS appearance(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS agent(id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT NOT NULL, models TEXT NOT NULL, protected BLOB);
  CREATE TABLE IF NOT EXISTS known_hosts(host TEXT,port INTEGER,key BLOB NOT NULL,PRIMARY KEY(host,port));
  CREATE TABLE IF NOT EXISTS profile_secrets(profile INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,protected BLOB NOT NULL);
  PRAGMA user_version=2;COMMIT;"))

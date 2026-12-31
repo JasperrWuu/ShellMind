@@ -26,6 +26,21 @@ let options: { theme: Record<string, string> };
 let parsed: () => void;
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
+    buffer = {
+      active: {
+        length: 1,
+        getNullCell: () => ({}),
+        getLine: () => ({
+          length: 2,
+          isWrapped: false,
+          getCell: (x: number) => ({
+            getWidth: () => 1,
+            isInvisible: () => false,
+            getChars: () => "ok"[x],
+          }),
+        }),
+      },
+    };
     get options() {
       return options;
     }
@@ -99,6 +114,33 @@ it("passes a raw payload view through and cumulatively acknowledges only parsed 
   parsed();
   expect(acks()).toHaveLength(2);
   await t.stop(true);
+});
+it("isolates snapshot eligibility, pending input and parsed output from earlier attempts", async () => {
+  const { t, deliver } = opened();
+  expect(t.snapshot().text).toBe("");
+  deliver({ type: "ready" });
+  expect(t.snapshot()).toEqual({ text: "ok", truncated: false });
+  expect(t.snapshot(1)).toEqual({ text: "k", truncated: true });
+  deliver(frame(1));
+  expect(t.outputVersion()).toBe(0);
+  write.mock.calls[0][1]();
+  expect(t.outputVersion()).toBe(1);
+  deliver(frame(2));
+  const sent = t.input("hello");
+  expect(t.inputPending()).toBe(true);
+  await sent;
+  expect(t.inputPending()).toBe(false);
+  deliver({ type: "end" });
+  expect(t.snapshot().text).toBe("");
+  t.connect();
+  expect(t.snapshot().text).toBe("");
+  const retry = vi.mocked(invoke).mock.lastCall![1] as OpenMessage;
+  retry.channel.onmessage({ type: "ready" });
+  write.mock.calls[1][1]();
+  expect(t.outputVersion()).toBe(0);
+  expect(t.snapshot().text).toBe("ok");
+  await t.stop(true);
+  expect(t.snapshot().text).toBe("");
 });
 it("distinguishes interrupted sessions from failures before the next attempt is ready", async () => {
   const { t, deliver } = opened();

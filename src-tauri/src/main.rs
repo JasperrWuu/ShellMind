@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod agent;
 mod clipboard;
 mod connections;
 mod local_ip;
@@ -174,6 +175,7 @@ fn answer(state: State<Sessions>, target: Address, accept: bool) -> Result<()> {
 fn main() {
     tauri::Builder::default()
         .manage(Sessions::default())
+        .manage(agent::Agent(tokio::sync::watch::channel(0).0))
         .on_window_event(|window, event| {
             if matches!(
                 event,
@@ -197,6 +199,10 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent::load_agent,
+            agent::save_agent,
+            agent::ask_agent,
+            agent::stop_agent,
             open,
             input,
             resize,

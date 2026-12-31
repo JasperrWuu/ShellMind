@@ -7,6 +7,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { computed, reactive, nextTick, watchEffect } from "vue";
 import { dark, fontFamily, fontHeight, prefs, scheme } from "./appearance";
 import { highlightTerminal } from "./highlight";
+import { recentSnapshot } from "./agentSnapshot";
 
 import { address, type Profile } from "./connections";
 type Challenge = { algorithm: string; fingerprint: string };
@@ -87,6 +88,11 @@ export function session(initial: Profile, bridge?: InputBridge) {
     stopping = false,
     registered = false;
   const target = () => ({ session: id, attempt });
+  let activity = { attempt: 0, pending: 0, output: 0 };
+  const liveView = () =>
+    state.status === "已连接" &&
+    profile.config.kind !== "RDP" &&
+    activity.attempt === attempt;
   function report(err: unknown) {
     state.error = String(err);
     bridge?.failed(id);
@@ -180,16 +186,18 @@ export function session(initial: Profile, bridge?: InputBridge) {
       });
       parsed = 0;
     });
+    // Late parser and IPC callbacks own only the previous attempt's counters.
+    const io = { attempt: dest.attempt, pending: 0, output: 0 };
+    activity = io;
     let seq = 0,
-      pending = 0,
       inputChain = Promise.resolve();
     function send(bytes: Uint8Array, valid?: () => boolean) {
       if (!online()) return Promise.resolve(false);
-      if (pending >= 32) {
+      if (io.pending >= 32) {
         report("终端繁忙，本次输入未发送");
         return Promise.resolve(false);
       }
-      pending++;
+      io.pending++;
       let ok = false;
       inputChain = inputChain
         .then(async () => {
@@ -222,7 +230,7 @@ export function session(initial: Profile, bridge?: InputBridge) {
         .catch((e) => {
           if (online()) report(e);
         })
-        .finally(() => pending--);
+        .finally(() => io.pending--);
       return inputChain.then(() => ok);
     }
     writeInput = send;
@@ -293,6 +301,7 @@ export function session(initial: Profile, bridge?: InputBridge) {
       const n = new DataView(frame).getUint32(0, true);
       x.write(new Uint8Array(frame, 4), () => {
         parsed = n;
+        io.output++;
       });
     };
   }
@@ -446,6 +455,13 @@ export function session(initial: Profile, bridge?: InputBridge) {
       return (
         writeInput?.(encoder.encode(data), valid) ?? Promise.resolve(false)
       );
+    },
+    inputPending: () => liveView() && activity.pending > 0,
+    outputVersion: () => (liveView() ? activity.output : 0),
+    snapshot(maxChars?: number) {
+      return liveView() && term?.buffer?.active
+        ? recentSnapshot(term.buffer.active, term.cols, maxChars)
+        : { text: "", truncated: false };
     },
     prompt() {
       const b = term?.buffer?.active;

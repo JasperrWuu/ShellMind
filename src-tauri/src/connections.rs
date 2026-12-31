@@ -35,7 +35,7 @@ fn enumerates_installed_font_families() {
 
 // SQLite may wait for a lock. Keep disk and DPAPI work off both the window
 // thread and the async executor that schedules live desktop updates.
-async fn with_store<T: Send + 'static>(
+pub(crate) async fn with_store<T: Send + 'static>(
     store: &Repository,
     op: impl FnOnce(&Store) -> Result<T> + Send + 'static,
 ) -> Result<T> {
