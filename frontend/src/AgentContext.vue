@@ -13,6 +13,7 @@ const props = defineProps<{
   preferred?: number;
   refresh?: boolean;
   endpoint: string;
+  localOnly?: boolean;
   model: string;
 }>();
 const emit = defineEmits<{ close: []; add: [quotes: Quote[]] }>();
@@ -196,14 +197,15 @@ onMounted(() => {
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <div class="actions">
-      <small>请删去敏感信息。发送问题时才会将内容提交给模型。</small>
+      <small v-if="localOnly">预览仅保留在本窗口，请先删去敏感信息。</small>
+      <small v-else>请删去敏感信息。发送问题时才会将内容提交给模型。</small>
       <button @click="emit('close')">取消</button>
       <button
         class="primary"
         :disabled="!quotes.length || !!problem"
         @click="add"
       >
-        添加到问题
+        {{ localOnly ? "添加到任务" : "添加到问题" }}
       </button>
     </div>
   </dialog>

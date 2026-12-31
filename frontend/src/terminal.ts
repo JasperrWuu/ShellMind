@@ -135,8 +135,30 @@ export function session(initial: Profile, bridge?: InputBridge) {
       });
   }
   const rdp = desktop(host, id);
+  let motion: Animation | undefined;
   const observer = new ResizeObserver(() => {
-    layout();
+    // Fit the PTY once at rest. Resizing each frame can redraw the remote prompt.
+    const main = host.closest("main");
+    const sliding =
+      main &&
+      ["aside", ".agent"]
+        .flatMap(
+          (selector) => main.querySelector(selector)?.getAnimations?.() ?? [],
+        )
+        .find(
+          (a) =>
+            "transitionProperty" in a &&
+            String(a.transitionProperty).startsWith("margin-"),
+        );
+    if (!sliding) layout();
+    else if (sliding !== motion) {
+      motion = sliding;
+      sliding.finished
+        .catch(() => {})
+        .then(() => {
+          if (motion === sliding && host.isConnected) layout();
+        });
+    }
     rdp.update();
   });
   observer.observe(host);

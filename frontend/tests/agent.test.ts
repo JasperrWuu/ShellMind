@@ -54,7 +54,7 @@ async function panel(tabs: Session[] = []) {
   api.mockResolvedValueOnce(config);
   const w = mount(AgentPanel, {
     attachTo: document.body,
-    props: { tabs, current: tabs[0], modal: false },
+    props: { tabs, current: tabs[0], modal: false, initialView: "chat" },
   });
   await flushPromises();
   return w;

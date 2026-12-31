@@ -1,0 +1,812 @@
+.studio {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  line-height: 1.55;
+}
+.studio :is(i, svg) {
+  width: 16px;
+  height: 16px;
+}
+.studio strong {
+  font-weight: 500;
+}
+.studio small {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 18px;
+}
+.studio :is(.quiet, .secondary, .primary) {
+  font-size: 13px;
+  gap: 6px;
+  white-space: nowrap;
+}
+.studio .quiet {
+  color: var(--accent);
+  padding: 0 6px;
+}
+.studio .secondary {
+  padding: 0 10px;
+  height: 30px;
+}
+.studio .primary {
+  padding: 0 13px;
+}
+.studio .sheet-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+}
+.sheet-line > :first-child {
+  margin-right: auto;
+}
+.studio
+  :is(
+    .studio-list,
+    .studio-start,
+    .task-feed,
+    .sheet-body,
+    .attachments,
+    .file-list,
+    .dock-menu
+  ) {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.studio-list,
+.studio-start,
+.task-feed {
+  flex: 1;
+  padding: 18px 16px;
+}
+.studio-start {
+  padding-top: 24px;
+}
+.greeting,
+.agent-byline,
+.preview-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.greeting strong {
+  font-size: 16px;
+  line-height: 24px;
+}
+.studio-start p {
+  margin: 10px 0 14px 36px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 21px;
+}
+.examples {
+  margin-left: 28px;
+}
+.examples button {
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  justify-content: start;
+  text-align: left;
+  font-size: 13px;
+  gap: 9px;
+}
+.examples i {
+  color: var(--accent);
+}
+.examples button i:last-child {
+  margin-left: auto;
+  color: var(--muted);
+  width: 14px;
+  transition: transform 140ms;
+}
+.examples button:hover i:last-child {
+  transform: translateX(2px);
+}
+.preview-note {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 17px 0 0 36px;
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.preview-note button {
+  display: inline;
+  height: auto;
+  color: var(--accent);
+  font-size: inherit;
+}
+.preview-note i {
+  display: none;
+}
+.studio-composer,
+.task-controls {
+  padding: 10px 12px 12px;
+  flex: none;
+}
+.compose-box {
+  background: var(--white);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  padding: 10px 11px;
+  transition:
+    box-shadow 140ms,
+    border-color 140ms;
+}
+.compose-box:has(textarea:focus) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--selected);
+}
+.compose-box textarea {
+  display: block;
+  font: inherit;
+  color: var(--ink);
+  resize: none;
+  outline: none;
+  border: 0;
+  background: transparent;
+  line-height: 21px;
+  padding: 0 1px;
+  width: 100%;
+  min-height: 42px;
+  max-height: 14vh;
+  field-sizing: content;
+  caret-color: var(--accent);
+}
+.compose-box textarea::placeholder {
+  color: var(--muted);
+}
+.compose-box .compose-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 9px;
+  position: relative;
+  font-size: 13px;
+  color: var(--muted);
+}
+.compose-row > button {
+  height: 30px;
+  gap: 5px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.compose-row > button:first-child {
+  margin-left: -4px;
+  min-width: 28px;
+  padding: 0;
+  color: var(--ink);
+}
+.compose-row > button:first-child :is(i, svg) {
+  width: 18px;
+  height: 18px;
+}
+.compose-row > button[aria-expanded="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.compose-box button.go {
+  background: var(--accent);
+  color: var(--white);
+  min-width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  margin-left: auto;
+}
+.dark .compose-box button.go {
+  color: var(--paper);
+}
+.compose-box .go:hover:enabled {
+  background: var(--pressed);
+}
+.compose-box .go:disabled {
+  background: var(--disabled);
+  color: var(--disabledInk);
+}
+.compose-box .go :is(i, svg) {
+  width: 18px;
+  height: 18px;
+}
+.studio .dock-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: -4px;
+  width: 219px;
+  background: var(--white);
+  border-radius: 9px;
+  padding: 5px;
+  box-shadow:
+    0 2px 6px #241c1012,
+    0 6px 18px #241c1021,
+    0 0 0 1px var(--line);
+  z-index: 4;
+  color: var(--ink);
+  max-height: calc(100vh - 200px);
+}
+.studio .mode-menu {
+  right: 0;
+  left: auto;
+  width: min(266px, 100%);
+}
+.dock-menu button {
+  justify-content: flex-start;
+  text-align: left;
+  width: 100%;
+  padding: 6px 10px;
+  height: auto;
+  min-height: 34px;
+  font-size: 13px;
+}
+.dock-menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 6px;
+}
+.dock-menu small,
+.job-item small {
+  display: block;
+  margin-top: 2px;
+}
+.mode-menu button i:last-child {
+  margin-left: auto;
+}
+.studio .chosen {
+  color: var(--accent);
+  background: var(--selected);
+}
+.studio-list .sheet-line {
+  margin: 0 6px 8px;
+}
+.no-jobs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  padding-top: 40px;
+}
+.no-jobs :is(i, svg) {
+  height: 24px;
+  width: 24px;
+}
+.job-item {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+  gap: 2px;
+  margin-block: 4px;
+}
+.job-item button:first-child {
+  display: block;
+  text-align: left;
+  padding: 8px;
+  height: auto;
+  flex: 1;
+  min-width: 0;
+}
+.job-item span,
+.attachments span,
+.folder-label span,
+.file-list span,
+.instruction span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio .review,
+.studio .offline {
+  color: var(--warn);
+}
+.studio .done,
+.studio .done i:first-child {
+  color: var(--green);
+}
+.studio .running,
+.studio .paused,
+.studio .taken {
+  color: var(--accent);
+}
+.attachments {
+  max-height: min(16vh, 116px);
+  margin: 0 0 8px;
+}
+.attachments > div {
+  display: flex;
+  border-radius: 5px;
+  background: var(--selected);
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+.attachments button,
+.instruction button {
+  height: 26px;
+  gap: 5px;
+  font-size: 12px;
+}
+.attachments button:first-child,
+.instruction button {
+  justify-content: start;
+  flex: 1;
+  min-width: 0;
+  padding-inline: 6px;
+  max-width: 100%;
+}
+.studio [role="alert"] {
+  color: var(--red);
+}
+.task-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 10px 4px 16px;
+}
+.task-bar span + span {
+  border-left: 1px solid var(--border);
+  padding-left: 8px;
+  line-height: 1;
+}
+.task-bar button.quiet {
+  font-size: 12px;
+  height: 25px;
+  margin-left: auto;
+  color: var(--muted);
+}
+.task-bar button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.task-feed {
+  user-select: text;
+  overflow-wrap: anywhere;
+  padding-bottom: 10px;
+}
+.instruction {
+  white-space: pre-wrap;
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: var(--hover);
+  max-width: 95%;
+  width: fit-content;
+  margin: 0 0 19px auto;
+}
+.instruction button {
+  color: var(--accent);
+}
+.agent-byline {
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.timeline {
+  margin: 0 0 12px 0;
+}
+.timeline .step {
+  position: relative;
+  width: 100%;
+  justify-content: start;
+  gap: 7px;
+  font-size: 13px;
+  padding: 0 4px;
+  color: var(--ink);
+  height: 32px;
+}
+.timeline .step:hover {
+  background: var(--hover);
+}
+.timeline .step span {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.timeline .step small {
+  font-variant-numeric: tabular-nums;
+}
+.step i {
+  color: var(--muted);
+}
+.step i:last-child {
+  transition: transform 150ms;
+}
+.step[aria-expanded="true"] i:last-child {
+  transform: rotate(90deg);
+}
+.step + .step::before {
+  content: "";
+  height: 12px;
+  border-left: 1px solid var(--border);
+  position: absolute;
+  top: -6px;
+  left: 12px;
+}
+.step-detail,
+.subtasks {
+  margin: 3px 0 9px 27px;
+}
+.subtasks button {
+  display: flex;
+  width: 100%;
+  border-radius: 5px;
+  padding-inline: 6px;
+  justify-content: space-between;
+  padding: 4px 8px 4px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.subtasks button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.studio pre {
+  font:
+    13px/20px "Cascadia Mono",
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  max-height: 30vh;
+  overflow: auto;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 9px;
+  margin: 5px 0 10px;
+}
+.studio .step-detail pre {
+  font-size: 14px;
+  line-height: 21px;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.step-detail pre span {
+  color: var(--accent);
+}
+.run-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  font-size: 13px;
+}
+.run-info small {
+  margin-left: auto;
+}
+.task-text,
+.task-note {
+  margin-top: 7px;
+  line-height: 1.7;
+}
+.task-note {
+  padding-top: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+}
+.review-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: end;
+  margin-top: 12px;
+}
+.task-controls {
+  border-top: 1px solid var(--line);
+}
+.task-controls .sheet-line > button {
+  font-size: 13px;
+  gap: 5px;
+  padding-inline: 9px;
+  height: 29px;
+}
+.task-controls .sheet-line > :first-child:not(.quiet) {
+  margin-right: 0;
+}
+.task-controls .stop {
+  color: var(--red);
+  margin-left: auto;
+}
+.compose-box.inline {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+  padding: 8px;
+}
+.compose-box.inline textarea {
+  min-height: 22px;
+}
+.agent-sheet .sheet-body {
+  user-select: text;
+  overflow-wrap: anywhere;
+  padding: 0 4px 2px;
+}
+.agent-sheet .sheet-note {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 12px;
+  line-height: 21px;
+}
+.agent-sheet .sheet-line {
+  margin: 6px 0;
+}
+.agent-sheet .agent-check {
+  margin: 0;
+}
+.agent-sheet .target-row {
+  margin: 0;
+  min-height: 42px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+.target-row small {
+  margin-left: auto;
+}
+.agent-sheet .scope-summary {
+  font-size: 13px;
+  margin-top: 14px;
+  display: grid;
+  gap: 8px;
+}
+.scope-summary div {
+  display: grid;
+  grid-template-columns: 60px 1fr;
+  color: var(--muted);
+}
+.scope-summary span {
+  color: var(--ink);
+}
+.scenario-select,
+.python-path {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 14px;
+  white-space: nowrap;
+}
+.scenario-select .picker {
+  flex: 1;
+  min-width: 0;
+}
+.scenario-select .picker .location {
+  width: 100%;
+}
+.scenario-select select,
+.agent-sheet .tool-field,
+.agent-sheet .python-path input {
+  height: 33px;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  padding: 0 8px;
+  margin: 0;
+}
+.preview-picture {
+  display: block;
+  max-width: 100%;
+  margin: 12px auto;
+}
+.tool-tabs {
+  display: flex;
+  gap: 16px;
+  flex: none;
+  margin: 0 4px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.tool-tabs button {
+  border-radius: 0;
+  font-size: 13px;
+}
+.tool-tabs button[aria-pressed="true"] {
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--brand);
+}
+.folder-entry,
+.note-row {
+  border-top: 1px solid var(--line);
+}
+.folder-label {
+  flex: 1;
+  justify-content: start;
+  min-width: 0;
+}
+.folder-label small {
+  white-space: nowrap;
+}
+.agent-sheet .file-list {
+  margin-left: 24px;
+  max-height: 30vh;
+}
+.file-list .tool-field {
+  width: 100%;
+}
+.file-list button {
+  width: 100%;
+  padding: 0 8px;
+  justify-content: space-between;
+}
+.file-list button small {
+  flex: none;
+}
+.agent-sheet progress {
+  width: min(45%, 190px);
+  accent-color: var(--accent);
+}
+.note-row .agent-check {
+  flex: 1;
+  white-space: pre-wrap;
+}
+.studio ::selection,
+.agent ::selection {
+  background: var(--selected);
+  color: var(--ink);
+}
+.agent :is(button, input, textarea, select) {
+  transition:
+    color 140ms,
+    background-color 140ms,
+    border-color 140ms,
+    box-shadow 140ms;
+}
+.agent button:enabled {
+  cursor: pointer;
+}
+.agent button:enabled:active:where(:not(.primary, .go)) {
+  background-color: var(--selected);
+}
+.agent button:enabled:active i {
+  scale: 0.92;
+}
+.agent button i {
+  transition: scale 120ms;
+}
+.agent button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@keyframes agent-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes agent-appear {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@keyframes agent-reveal {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0);
+  }
+}
+@keyframes agent-shade {
+  from {
+    background-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agent :is(.running, .stopping) > i:first-child {
+    animation: agent-turn 1s linear infinite;
+  }
+  .agent
+    :is(
+      .dock-menu,
+      .locations,
+      .attachments > div,
+      .task-text,
+      .examples,
+      .job-item,
+      .history > div,
+      .intro,
+      .turn:last-child,
+      .step.done
+    ),
+  .demo-stage .block {
+    animation: agent-appear 150ms ease-out;
+  }
+  .agent :is(.unfold-enter-active, .file-list) {
+    animation: agent-reveal 165ms ease-out;
+  }
+  .agent .unfold-leave-active {
+    animation: agent-reveal 115ms ease-in reverse;
+  }
+  .agent .views button:after {
+    transition: transform 150ms ease-out;
+  }
+  .agent dialog[open] {
+    animation: agent-appear 165ms ease-out;
+  }
+  .agent dialog[open]::backdrop {
+    animation: agent-shade 155ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent *,
+  .demo-stage * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+@media (max-width: 1200px) {
+  .studio-start,
+  .studio-list,
+  .task-feed {
+    padding: 14px 12px;
+  }
+  .studio-start p,
+  .preview-note {
+    margin-left: 0;
+  }
+  .examples {
+    margin-left: -6px;
+  }
+  .studio-composer,
+  .task-controls {
+    padding: 8px;
+  }
+  .compose-box {
+    padding: 8px;
+  }
+}
+@media (max-height: 580px) {
+  .studio .python-sheet {
+    padding-block: 16px;
+  }
+  .studio .python-sheet h2 {
+    margin-bottom: 6px;
+  }
+  .studio .python-sheet .actions {
+    margin-top: 6px;
+    padding-top: 9px;
+  }
+  .studio .python-sheet .tool-tabs {
+    margin-bottom: 10px;
+  }
+  .studio .python-sheet .python-path {
+    margin-bottom: 6px;
+  }
+  .studio .python-sheet textarea {
+    max-height: calc(100vh - 342px);
+    min-height: 76px;
+  }
+  .studio .python-sheet .sheet-note {
+    margin-bottom: 0;
+  }
+  .studio-start {
+    padding-top: 12px;
+  }
+  .studio-start p {
+    margin-block: 6px;
+  }
+  .preview-note {
+    margin-top: 8px;
+    padding-top: 6px;
+  }
+  .examples button {
+    height: 32px;
+  }
+  .task-controls {
+    padding-block: 5px;
+  }
+}

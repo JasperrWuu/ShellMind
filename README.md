@@ -26,7 +26,21 @@ ShellMind 是面向网络运维的 Windows 桌面终端。用户可以在多个�
 
 ### AI 助手
 
-点击标题栏右侧的面板开关打开 **AI Assistant**。不连接设备也可以直接提问。
+点击标题栏右侧的面板开关。右栏分为「AI Agent」和「问答」，底部共用模型选择器。
+
+#### AI Agent 交互预览
+
+无需接入模型或连接设备。建议在新建会话首页点击「排查办公网连接异常」，选择模拟设备后点「开始演示」。中间显示模拟终端，右栏点开步骤可查看命令和回显。切换模拟标签会暂停跟随，点「跟随 Agent」可恢复。已有真实会话时保留原终端，右栏可单独查看模拟回显。
+
+- 在输入区选择只读、Agent 或自主模式，点左下角加号添加附件或手动引用已连接终端的内容。自定义任务可以在开始前选择要演示的固定流程。
+- 待批准时可审核或拒绝变更。运行中可暂停、接管、模拟断线或停止。标题栏加号创建另一个任务，历史图标切换任务，任务使用相同模拟设备时会排队。
+- 「工具」提供本地目录浏览、按文件名搜索、记忆编辑、Python 脚本编辑和采集回放。资料、脚本草稿与任务仅在当前窗口保留。
+
+**预览使用固定数据，不会调用模型、下发命令、执行脚本或上传文件。** 真实运行时、完整历史、知识检索、记忆持久化和脚本执行按 [AI Agent 开发设计](docs/ai-agent.md) 后续接入。
+
+#### 问答与手动审核
+
+切换到「问答」即可使用现有模型接口。不连接设备也可以直接提问。此页确认下发会向实际会话发送命令。
 
 1. 点击「配置模型」，填写 OpenAI 兼容的 Chat Completions 地址。可填基础地址（例如 `https://api.openai.com/v1` 或 `http://127.0.0.1:11434/v1`），也可填完整的 `/chat/completions` 路径。仅本机回环地址允许 HTTP。
 2. 填入服务要求的 API 密钥及模型 ID。免认证的本机服务可留空密钥。多个 ID 用逗号分隔。保存后点击右栏底部的模型名，可切换模型或重新打开「模型设置」。保存仅更新本地配置，发送问题时才会调用接口。
@@ -106,7 +120,7 @@ RDP 连接成功、切回标签或关闭弹窗时，前台的远程画面恢复�
 
 Windows 构建使用 MSVC C++17 和 Windows SDK。内嵌桌面使用系统 mstscax.dll 和 atl.dll。在交互式 Windows 桌面运行 `cargo test -p shellmind-app create_and_release_control -- --ignored` 可离线验证控件。
 
-运行 `cargo test --workspace --locked` 测试本地终端、回环 SSH/Telnet、串口枚举、RDP 参数与 SQLite。运行 `npm.cmd --prefix frontend test` 检查连接表单、快捷键、分区与输入。验证范围见[开发与验收](docs/delivery.md)。开发依据包括[外观规范](DESIGN.md)、[离线图册](ShellMind-MVP/index.html)及以下六份专题文档。
+运行 `cargo test --workspace --locked` 测试本地终端、回环 SSH/Telnet、串口枚举、RDP 参数与 SQLite。运行 `npm.cmd --prefix frontend test` 检查连接表单、快捷键、分区与输入。验证范围见[开发与验收](docs/delivery.md)。开发依据包括[外观规范](DESIGN.md)、[离线图册](ShellMind-MVP/index.html)及以下专题文档。
 
 ## 从哪里开始
 
@@ -119,6 +133,7 @@ Windows 构建使用 MSVC C++17 和 Windows SDK。内嵌桌面使用系统 mstsc
 | 终端、工具和 AI 如何调用单台或多台设备 | [04 会话接口](docs/session-api.md) |
 | 保存什么，如何处理 SSH 信任和敏感数据 | [05 数据与安全](docs/data-security.md) |
 | 开发顺序、测试用例、性能和发布条件 | [06 开发与验收](docs/delivery.md) |
+| 后续自主 Agent、终端历史与回显、Python 工具和子任务怎样开发 | [07 AI Agent 开发设计](docs/ai-agent.md) |
 
 ## 本版做出的取舍
 

@@ -371,6 +371,11 @@ const side = ref(true),
   error = ref("");
 const agentVisible = ref(innerWidth > 1010);
 const agentModal = ref(false);
+const attention = ref(0);
+function fitPanels() {
+  if (innerWidth <= 1010 && agentVisible.value && side.value)
+    side.value = false;
+}
 function toggleAgent() {
   agentVisible.value = !agentVisible.value;
   if (agentVisible.value && innerWidth <= 1010) side.value = false;
@@ -689,7 +694,8 @@ function runAction(action: string, t?: Session) {
 function hotkey(e: KeyboardEvent) {
   if (
     agentModal.value ||
-    (e.target instanceof HTMLElement && e.target.closest(".agent")) ||
+    (e.target instanceof HTMLElement &&
+      e.target.closest(".agent,.demo-stage")) ||
     e.defaultPrevented ||
     e.isComposing ||
     mode.value ||
@@ -1028,16 +1034,20 @@ onMounted(() => {
   });
   window.addEventListener("keydown", hotkey, true);
   window.addEventListener("keydown", shortcut);
+  window.addEventListener("resize", fitPanels);
 });
 onUnmounted(() => {
   window.removeEventListener("keydown", hotkey, true);
   window.removeEventListener("keydown", shortcut);
+  window.removeEventListener("resize", fitPanels);
   clearTimeout(timer);
   unlisten?.then((stop) => stop());
   unlistenFocus?.then((stop) => stop());
 });
 function shortcut(e: KeyboardEvent) {
   if (
+    (e.target instanceof HTMLElement &&
+      e.target.closest(".agent, .demo-stage")) ||
     agentModal.value ||
     mode.value ||
     form.value ||
@@ -1126,12 +1136,18 @@ function shortcut(e: KeyboardEvent) {
       <button
         class="toggle agent-toggle"
         :class="{ collapsed: agentVisible }"
-        title="切换 AI 助手栏"
+        :title="
+          (agentVisible ? '收起' : '展开') +
+          ' AI 助手栏' +
+          (attention ? ' · ' + attention + ' 个任务待处理' : '')
+        "
+        aria-controls="agent-dock"
         aria-label="切换 AI 助手栏"
         :aria-expanded="agentVisible"
         @click="toggleAgent"
       >
         <Icon name="PanelLeftClose" />
+        <span v-if="attention && !agentVisible" class="agent-dot"></span>
       </button>
       <button title="最小化" @click="win.minimize()">
         <Icon name="Minus" /></button
@@ -1258,6 +1274,7 @@ function shortcut(e: KeyboardEvent) {
         />
       </aside>
       <article>
+        <div id="agent-sandbox" v-show="!current && agentVisible"></div>
         <nav @contextmenu.self.prevent="popup($event)">
           <div
             class="strip"
@@ -1452,7 +1469,11 @@ function shortcut(e: KeyboardEvent) {
         </div>
       </article>
       <AgentPanel
-        v-show="agentVisible"
+        id="agent-dock"
+        :inert="agentVisible ? undefined : true"
+        :visible="agentVisible"
+        :stage="!current"
+        @attention="attention = $event"
         v-model:modal="agentModal"
         :blocked="
           !!(

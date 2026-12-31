@@ -21,6 +21,7 @@ import AgentSettings from "./AgentConfig.vue";
 import AgentAnswer from "./AgentAnswer.vue";
 import AgentContext from "./AgentContext.vue";
 import AgentReview from "./AgentReview.vue";
+import AgentStudio from "./AgentStudio.vue";
 import "./agentDialogs.css";
 import Icon from "./Icon.vue";
 import SelectMenu from "./SelectMenu.vue";
@@ -30,7 +31,15 @@ const props = defineProps<{
   tabs: Session[];
   current?: Session;
   blocked?: boolean;
+  visible?: boolean;
+  stage?: boolean;
+  initialView?: "chat" | "tasks";
 }>();
+defineEmits<{ attention: [count: number] }>();
+const tasks = ref(props.initialView !== "chat");
+const studioModal = ref(false);
+const studio = ref<InstanceType<typeof AgentStudio>>();
+const waiting = ref(0);
 const modal = defineModel<boolean>("modal", { required: true });
 const panel = ref<"settings" | "context" | "review">();
 const config = ref<AgentConfig>();
@@ -72,9 +81,13 @@ const actions = computed(() =>
 const reread = ref<Quote[]>();
 const feedback = ref(false);
 watch(
+  [panel, studioModal],
+  ([which, busy]) => (modal.value = !!which || busy),
+  { flush: "sync" },
+);
+watch(
   panel,
   (v) => {
-    modal.value = !!v;
     if (v !== "context") {
       reread.value = undefined;
       feedback.value = false;
@@ -275,258 +288,301 @@ function submit(e: KeyboardEvent) {
     @keydown.esc.stop="historyOpen = false"
   >
     <div class="title">
-      <span>{{ historyOpen ? "历史记录" : "AI Assistant" }}</span>
-      <button
-        title="新对话"
-        aria-label="新对话"
-        :disabled="!!pending || !config"
-        @click="switchThread(blank(thread.model))"
-      >
-        <Icon name="Plus" />
-      </button>
-      <button
-        title="历史记录"
-        aria-label="历史记录"
-        :aria-pressed="historyOpen"
-        :disabled="!!pending"
-        @click="historyOpen = !historyOpen"
-      >
-        <Icon :name="historyOpen ? 'X' : 'History'" />
-      </button>
-    </div>
-    <div v-if="historyOpen" class="history">
-      <small>仅保留在当前窗口中</small>
-      <div v-for="item in [thread, ...history]" :key="item.id">
-        <button
-          :aria-current="item.id === thread.id"
-          @click="switchThread(item)"
-        >
-          <span>{{ item.turns[0]?.question || item.draft || "新对话" }}</span>
-          <small>{{ item.model }}</small>
+      <div class="views">
+        <button :aria-pressed="tasks" @click="tasks = true">
+          AI Agent<span class="busy" v-if="waiting && !tasks" />
         </button>
-        <button
-          title="删除对话"
-          aria-label="删除对话"
-          @click="
-            item === thread
-              ? (thread = blank(thread.model))
-              : (history = history.filter((t) => t !== item))
-          "
-        >
-          <Icon name="Trash2" />
+        <button :aria-pressed="!tasks" @click="tasks = false">
+          问答<span v-if="pending" class="busy"></span>
         </button>
       </div>
-    </div>
-    <div
-      v-show="!historyOpen"
-      ref="chat"
-      class="chat"
-      role="log"
-      :key="thread.id"
-    >
-      <div v-if="!thread.turns.length && !pending && !loading" class="intro">
-        <img :src="logo" alt="" width="22" height="22" />
-        <div v-if="config">
-          点击「读取会话」对比多台设备的输出，或用加号引用选区。<small
-            >配置命令需逐台核对，确认后才会下发。</small
-          >
-        </div>
-        <div v-else>
-          连接模型，分析多个会话并审核配置。
-          <button class="secondary" @click="panel = 'settings'">
-            <Icon name="Settings" />配置模型
-          </button>
-        </div>
-      </div>
-      <div v-for="(turn, i) in thread.turns" :key="i" class="turn">
-        <div class="question">
-          {{ turn.question }}
-          <details v-for="(q, j) in turn.quotes" :key="q.session">
-            <summary>
-              S{{ j + 1 }} · {{ q.label }}{{ q.truncated ? " · 已截断" : "" }}
-            </summary>
-            {{ q.text }}
-          </details>
-        </div>
-        <AgentAnswer
-          :answer="turn.answer"
-          :quotes="turn.quotes"
-          :locked="!!turn.results"
-          v-model:drafts="turn.drafts"
-        />
-        <small
-          v-if="
-            turn === latest &&
-            turn.quotes.length &&
-            !turn.results &&
-            !actions.length &&
-            turn.answer.includes('```shellmind')
-          "
-          role="alert"
+      <template v-if="tasks">
+        <button title="新任务" aria-label="新任务" @click="studio?.create()">
+          <Icon name="Plus" />
+        </button>
+        <button
+          :title="waiting ? waiting + ' 个任务待处理' : '任务记录'"
+          aria-label="任务记录"
+          :aria-pressed="studio?.listing"
+          @click="studio?.toggleList()"
         >
-          配置块不完整或目标不明确，请重新读取并让模型按会话编号生成。
-        </small>
-        <div v-if="turn.results" class="report">
-          <div v-for="r in turn.results" :key="r.id">
-            <span
-              >{{ resultLabel(turn, r) }} · 已发送 {{ r.sent }} /
-              {{ r.total }} 行</span
-            >
-            <small :class="{ failure: r.status !== 'sent' }">{{
-              r.message
-            }}</small>
-          </div>
-        </div>
-        <div
-          v-if="turn === latest && turn.quotes.length && !pending"
-          class="follow"
-        >
-          <button v-if="!attached.length" @click="recheck(turn)">
-            <Icon name="RefreshCw" />{{
-              turn.results ? "读取回显" : "再次读取"
-            }}
-          </button>
-          <button
-            class="secondary"
-            v-if="actions.length"
-            @click="panel = 'review'"
-          >
-            <Icon name="ListChecks" />审核下发 ({{ actions.length }})
-          </button>
-        </div>
-      </div>
-      <template v-if="pending">
-        <div class="question">{{ asking }}</div>
-        <div class="intro">
-          <img :src="logo" alt="" width="22" height="22" />正在生成…
-        </div>
+          <Icon :name="studio?.listing ? 'X' : 'History'" /><span
+            class="busy"
+            v-if="waiting"
+          ></span>
+        </button>
       </template>
-    </div>
-    <div v-if="!historyOpen" class="compose">
-      <div v-if="error" role="alert">
-        <Icon name="CircleAlert" />{{ error }}
-      </div>
-      <div v-if="attached.length" class="quote">
-        <div>
-          <button
-            class="summary"
-            :disabled="!!pending"
-            @click="read()"
-            title="查看、编辑或添加会话"
-          >
-            <Icon name="SquareTerminal" /><span
-              >{{ stale ? "历史片段 · " : ""
-              }}{{
-                attached.length === 1
-                  ? attached[0].label
-                  : attached.length + " 个会话"
-              }}</span
-            ><Icon name="Pencil" />
-          </button>
-          <button
-            aria-label="移除引用"
-            :disabled="!!pending"
-            @click="
-              thread.quotes = [];
-              error = '';
-            "
-          >
-            <Icon name="X" />
-          </button>
-        </div>
-        <textarea
-          v-if="selection"
-          v-model="selection.text"
-          :readonly="!!pending"
-          maxlength="12000"
-          aria-label="引用片段"
-          spellcheck="false"
-          rows="3"
-        />
-        <ul v-if="attached.length > 1" class="aliases">
-          <li v-for="(q, i) in attached" :key="q.session" :title="q.label">
-            S{{ i + 1 }} · {{ q.label }}
-          </li>
-        </ul>
-        <small :title="config?.endpoint"
-          >本次发送至 {{ config?.endpoint }}</small
-        >
-      </div>
-      <textarea
-        ref="input"
-        v-model="thread.draft"
-        aria-label="问题"
-        rows="2"
-        maxlength="12000"
-        :disabled="!config"
-        :readonly="!!pending"
-        :placeholder="
-          !config
-            ? '请先配置模型'
-            : pending
-              ? '正在等待回复…'
-              : attached.length
-                ? attached.length > 1
-                  ? '用 S1、S2 指定会话或一起分析…'
-                  : '分析输出或描述要下发的配置…'
-                : '输入问题…'
-        "
-        @keydown.enter="submit"
-      />
-      <div class="row">
+      <template v-else>
         <button
-          title="引用所选终端文字"
-          aria-label="引用所选终端文字"
-          v-if="!attached.length"
-          :disabled="!config || !!pending || !source"
-          @click="quote"
+          title="新对话"
+          aria-label="新对话"
+          :disabled="!!pending || !config"
+          @click="switchThread(blank(thread.model))"
         >
           <Icon name="Plus" />
         </button>
-        <SelectMenu
-          v-if="source && !attached.length"
-          v-model="selected"
-          compact
-          label="选择上下文会话"
-          :options="options"
+        <button
+          title="历史记录"
+          aria-label="历史记录"
+          :aria-pressed="historyOpen"
           :disabled="!!pending"
-        />
-        <span v-else-if="!attached.length" class="standalone"
-          ><Icon name="SquareTerminal" />独立对话</span
+          @click="historyOpen = !historyOpen"
         >
-        <button
-          class="read"
-          title="选择一个或多个文本会话，预览最近输出"
-          :disabled="!config || !!pending || !sources.length"
-          @click="read()"
-        >
-          <Icon name="Panes" />{{ attached.length ? "管理会话" : "读取会话" }}
+          <Icon :name="historyOpen ? 'X' : 'History'" />
         </button>
-        <button
-          v-if="pending"
-          class="send"
-          aria-label="停止生成"
-          title="停止生成"
-          @click="stop"
-        >
-          <Icon name="Square" />
-        </button>
-        <button
-          v-else
-          class="send"
-          aria-label="发送"
-          :title="
-            config
-              ? '发送至 ' +
-                config.endpoint +
-                ' · Enter 发送，Shift + Enter 换行'
-              : '请先配置模型'
+      </template>
+    </div>
+    <AgentStudio
+      ref="studio"
+      v-show="tasks"
+      :active="tasks && visible !== false"
+      :stage="!!stage"
+      :current="current"
+      :tabs="tabs"
+      :model="thread.model"
+      :endpoint="config?.endpoint"
+      v-model:modal="studioModal"
+      @attention="
+        waiting = $event;
+        $emit('attention', $event);
+      "
+      @chat="tasks = false"
+    />
+    <div class="chat-view" v-show="!tasks">
+      <div v-if="historyOpen" class="history">
+        <small>仅保留在当前窗口中</small>
+        <div v-for="item in [thread, ...history]" :key="item.id">
+          <button
+            :aria-current="item.id === thread.id"
+            @click="switchThread(item)"
+          >
+            <span>{{ item.turns[0]?.question || item.draft || "新对话" }}</span>
+            <small>{{ item.model }}</small>
+          </button>
+          <button
+            title="删除对话"
+            aria-label="删除对话"
+            @click="
+              item === thread
+                ? (thread = blank(thread.model))
+                : (history = history.filter((t) => t !== item))
+            "
+          >
+            <Icon name="Trash2" />
+          </button>
+        </div>
+      </div>
+      <div
+        v-show="!historyOpen"
+        ref="chat"
+        class="chat"
+        role="log"
+        :key="thread.id"
+      >
+        <div v-if="!thread.turns.length && !pending && !loading" class="intro">
+          <img :src="logo" alt="" width="22" height="22" />
+          <div v-if="config">
+            点击「读取会话」对比多台设备的输出，或用加号引用选区。<small
+              >配置命令需逐台核对，确认后才会下发。</small
+            >
+          </div>
+          <div v-else>
+            连接模型，分析多个会话并审核配置。
+            <button class="secondary" @click="panel = 'settings'">
+              <Icon name="Settings" />配置模型
+            </button>
+          </div>
+        </div>
+        <div v-for="(turn, i) in thread.turns" :key="i" class="turn">
+          <div class="question">
+            {{ turn.question }}
+            <details v-for="(q, j) in turn.quotes" :key="q.session">
+              <summary>
+                S{{ j + 1 }} · {{ q.label }}{{ q.truncated ? " · 已截断" : "" }}
+              </summary>
+              {{ q.text }}
+            </details>
+          </div>
+          <AgentAnswer
+            :answer="turn.answer"
+            :quotes="turn.quotes"
+            :locked="!!turn.results"
+            v-model:drafts="turn.drafts"
+          />
+          <small
+            v-if="
+              turn === latest &&
+              turn.quotes.length &&
+              !turn.results &&
+              !actions.length &&
+              turn.answer.includes('```shellmind')
+            "
+            role="alert"
+          >
+            配置块不完整或目标不明确，请重新读取并让模型按会话编号生成。
+          </small>
+          <div v-if="turn.results" class="report">
+            <div v-for="r in turn.results" :key="r.id">
+              <span
+                >{{ resultLabel(turn, r) }} · 已发送 {{ r.sent }} /
+                {{ r.total }} 行</span
+              >
+              <small :class="{ failure: r.status !== 'sent' }">{{
+                r.message
+              }}</small>
+            </div>
+          </div>
+          <div
+            v-if="turn === latest && turn.quotes.length && !pending"
+            class="follow"
+          >
+            <button v-if="!attached.length" @click="recheck(turn)">
+              <Icon name="RefreshCw" />{{
+                turn.results ? "读取回显" : "再次读取"
+              }}
+            </button>
+            <button
+              class="secondary"
+              v-if="actions.length"
+              @click="panel = 'review'"
+            >
+              <Icon name="ListChecks" />审核下发 ({{ actions.length }})
+            </button>
+          </div>
+        </div>
+        <template v-if="pending">
+          <div class="question">{{ asking }}</div>
+          <div class="intro">
+            <img :src="logo" alt="" width="22" height="22" />正在生成…
+          </div>
+        </template>
+      </div>
+      <div v-if="!historyOpen" class="compose">
+        <div v-if="error" role="alert">
+          <Icon name="CircleAlert" />{{ error }}
+        </div>
+        <div v-if="attached.length" class="quote">
+          <div>
+            <button
+              class="summary"
+              :disabled="!!pending"
+              @click="read()"
+              title="查看、编辑或添加会话"
+            >
+              <Icon name="SquareTerminal" /><span
+                >{{ stale ? "历史片段 · " : ""
+                }}{{
+                  attached.length === 1
+                    ? attached[0].label
+                    : attached.length + " 个会话"
+                }}</span
+              ><Icon name="Pencil" />
+            </button>
+            <button
+              aria-label="移除引用"
+              :disabled="!!pending"
+              @click="
+                thread.quotes = [];
+                error = '';
+              "
+            >
+              <Icon name="X" />
+            </button>
+          </div>
+          <textarea
+            v-if="selection"
+            v-model="selection.text"
+            :readonly="!!pending"
+            maxlength="12000"
+            aria-label="引用片段"
+            spellcheck="false"
+            rows="3"
+          />
+          <ul v-if="attached.length > 1" class="aliases">
+            <li v-for="(q, i) in attached" :key="q.session" :title="q.label">
+              S{{ i + 1 }} · {{ q.label }}
+            </li>
+          </ul>
+          <small :title="config?.endpoint"
+            >本次发送至 {{ config?.endpoint }}</small
+          >
+        </div>
+        <textarea
+          ref="input"
+          v-model="thread.draft"
+          aria-label="问题"
+          rows="2"
+          maxlength="12000"
+          :disabled="!config"
+          :readonly="!!pending"
+          :placeholder="
+            !config
+              ? '请先配置模型'
+              : pending
+                ? '正在等待回复…'
+                : attached.length
+                  ? attached.length > 1
+                    ? '用 S1、S2 指定会话或一起分析…'
+                    : '分析输出或描述要下发的配置…'
+                  : '输入问题…'
           "
-          :disabled="!config || !thread.draft.trim()"
-          @click="ask"
-        >
-          <Icon name="ArrowUp" />
-        </button>
+          @keydown.enter="submit"
+        />
+        <div class="row">
+          <button
+            title="引用所选终端文字"
+            aria-label="引用所选终端文字"
+            v-if="!attached.length"
+            :disabled="!config || !!pending || !source"
+            @click="quote"
+          >
+            <Icon name="Plus" />
+          </button>
+          <SelectMenu
+            v-if="source && !attached.length"
+            v-model="selected"
+            compact
+            label="选择上下文会话"
+            :options="options"
+            :disabled="!!pending"
+          />
+          <span v-else-if="!attached.length" class="standalone"
+            ><Icon name="SquareTerminal" />独立对话</span
+          >
+          <button
+            class="read"
+            title="选择一个或多个文本会话，预览最近输出"
+            :disabled="!config || !!pending || !sources.length"
+            @click="read()"
+          >
+            <Icon name="Panes" />{{ attached.length ? "管理会话" : "读取会话" }}
+          </button>
+          <button
+            v-if="pending"
+            class="send"
+            aria-label="停止生成"
+            title="停止生成"
+            @click="stop"
+          >
+            <Icon name="Square" />
+          </button>
+          <button
+            v-else
+            class="send"
+            aria-label="发送"
+            :title="
+              config
+                ? '发送至 ' +
+                  config.endpoint +
+                  ' · Enter 发送，Shift + Enter 换行'
+                : '请先配置模型'
+            "
+            :disabled="!config || !thread.draft.trim()"
+            @click="ask"
+          >
+            <Icon name="ArrowUp" />
+          </button>
+        </div>
       </div>
     </div>
     <footer>
@@ -551,6 +607,14 @@ function submit(e: KeyboardEvent) {
       <button v-else :disabled="loading" @click="panel = 'settings'">
         <Icon name="Sparkles" />{{ loading ? "正在加载…" : "选择模型"
         }}<Icon name="ChevronUp" />
+      </button>
+      <button
+        class="tools-link"
+        v-if="tasks"
+        title="知识库、记忆和 Python 工具"
+        @click="studio?.tools()"
+      >
+        <Icon name="Settings" />工具
       </button>
     </footer>
     <AgentSettings
@@ -583,7 +647,8 @@ function submit(e: KeyboardEvent) {
 </template>
 <style scoped>
 .agent {
-  width: 340px;
+  --dock-size: 340px;
+  width: var(--dock-size);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -606,8 +671,63 @@ function submit(e: KeyboardEvent) {
   padding: 0 10px 0 16px;
   font-weight: 500;
 }
-.title span {
+.views {
+  display: flex;
+  height: 100%;
   margin-right: auto;
+  gap: 16px;
+}
+.views button {
+  color: var(--muted);
+  font-weight: 400;
+  border-radius: 0;
+  position: relative;
+}
+.views button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 500;
+}
+.views button::after {
+  content: "";
+  height: 2px;
+  position: absolute;
+  bottom: -1px;
+  inset-inline: 0;
+  background: var(--brand);
+  transform: scaleX(0);
+}
+.views button[aria-pressed="true"]::after {
+  transform: scaleX(1);
+}
+.title button {
+  position: relative;
+}
+.title button[aria-pressed="true"]:not(.views button) {
+  color: var(--accent);
+}
+.busy {
+  position: absolute;
+  right: 3px;
+  top: 4px;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--side);
+}
+.chat-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.tools-link {
+  flex: none;
+  margin-left: auto;
+}
+footer > .picker {
+  min-width: 0;
+  overflow: hidden;
 }
 .title button {
   height: 30px;
@@ -877,7 +997,7 @@ footer :deep(:is(i, svg)) {
 }
 @media (max-width: 1200px) {
   .agent {
-    width: 302px;
+    --dock-size: 302px;
   }
   .chat {
     padding: 14px 10px;

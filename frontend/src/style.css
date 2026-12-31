@@ -1,4 +1,5 @@
 :root {
+  --dock-ease: 210ms cubic-bezier(0.2, 0.82, 0.24, 1);
   --session-focus: var(--brand);
   --session-tint: var(--selected);
   --selection-motion: var(--selection-duration) cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -111,7 +112,22 @@ header .toggle i {
   width: 30px;
   height: 30px;
   border-radius: 6px;
-  transition: background 0.14s;
+  transition:
+    background 140ms,
+    transform var(--dock-ease),
+    color 140ms;
+}
+.toggle:active:enabled i {
+  scale: 0.91;
+}
+.agent-dot {
+  position: absolute;
+  top: 10px;
+  right: 19px;
+  background: var(--accent);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
 }
 .toggle:hover:enabled {
   background: none;
@@ -160,6 +176,16 @@ header .quit:hover:enabled {
 main {
   display: flex;
   height: calc(100vh - 46px);
+  overflow: clip;
+}
+#agent-sandbox:not(:empty) {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--paper);
+}
+#agent-sandbox:not(:empty) ~ :is(nav, .welcome, footer) {
+  visibility: hidden;
 }
 aside,
 article {
@@ -190,7 +216,27 @@ aside[inert] {
 }
 @media (prefers-reduced-motion: no-preference) {
   aside {
-    transition: margin-left var(--selection-motion);
+    transition: margin-left var(--dock-ease);
+  }
+  .agent {
+    transition:
+      margin-right var(--dock-ease),
+      visibility 0s;
+  }
+  .agent[inert] {
+    transition:
+      margin-right var(--dock-ease),
+      visibility 0s 210ms;
+  }
+}
+.agent[inert] {
+  margin-right: calc(-1 * var(--dock-size));
+  visibility: hidden;
+}
+@media (max-width: 1010px) {
+  .with-agent aside[inert] {
+    width: var(--sidebar-width);
+    margin-left: calc(-1 * var(--sidebar-width));
   }
 }
 .title {
