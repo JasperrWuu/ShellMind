@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentConfig } from "./agent";
+import { insecureReceiver } from "./agent";
 import { openCard } from "./cardKeys";
 import Icon from "./Icon.vue";
 const props = defineProps<{ config?: AgentConfig }>();
@@ -67,7 +68,10 @@ async function save() {
           spellcheck="false"
           autocomplete="off"
         />
-        <small>支持 OpenAI 兼容接口。自动补全 /chat/completions。</small></label
+        <small>支持 HTTP 和 HTTPS。自动补全 /chat/completions。</small>
+        <small v-if="insecureReceiver(address)" class="notice"
+          >连接未加密，首次发送前需确认接收地址。</small
+        ></label
       >
       <label
         >API 密钥<input

@@ -94,10 +94,19 @@ ShellMind/
 
 ## 助手与文本会话
 
+### 真实任务
+
+- [AgentStudio](../frontend/src/AgentStudio.vue) 区分真实任务与示例演示。[AgentScope](../frontend/src/AgentScope.vue) 收集接收方、目标、资料和授权，[liveAgent](../frontend/src/liveAgent.ts) 编排模型循环、审批、只读子任务和恢复。[AgentLive](../frontend/src/AgentLive.vue) 显示实际步骤和结果。关闭窗口会结束编排，重启后必须核对检查点。
+- Rust [runtime](../src-tauri/src/runtime.rs) 管理任务标识、模型地址、权限模式、连接轮次、预算与取消信号。模型只能请求已定义的工具。模型参数检查、用户确认和资料范围由受信任的前端协调。控制权始终由宿主保留。
+- [observe](../src-tauri/src/observe.rs) 在终端输出送到视图前按连接轮次采集，结合 xterm 解析进度判断命令边界。普通输入和自动化共用写入仲裁，底层队列在发送自动化字节前复核撤销令牌。历史写盘和检索在终端渲染路径之外进行。
+- [extensions](../src-tauri/src/extensions.rs) 提供本机目录读取、Python 和 MCP 进程及 HTTP 通道。模型不直接持有协议句柄。脚本通过 [SDK](../src-tauri/src/sdk.py) 使用相同的历史和命令接口，执行时拥有当前用户的本机权限。
+
+### 问答与手动审核
+
 1. **本地取样**。[`AgentContext.vue`](../frontend/src/AgentContext.vue) 通过文本会话接口读取最多 8 个会话的最近输出，也可以从助手加号引用一个选区。[`agent.ts`](../frontend/src/agent.ts) 保留本轮编号与会话、连接尝试、输出版本和采集时间的对应关系。切换标签不会改写已添加的引用。
 2. **模型请求**。[`AgentPanel.vue`](../frontend/src/AgentPanel.vue) 管理窗口内对话。用户发送问题时，[`src-tauri/src/agent.rs`](../src-tauri/src/agent.rs) 的 `ask_agent` 核对已保存的地址和模型，向兼容 Chat Completions 的接口发送问题、选定内容和有限历史。`load_agent`、`save_agent` 读写模型配置，`stop_agent` 按请求 ID 取消等待。四个入口均不持有协议句柄或订阅设备输出。
 3. **审核和下发**。[`AgentReview.vue`](../frontend/src/AgentReview.vue) 将最新回复中标明目标的配置块对应到本轮引用。用户逐台编辑、核对和勾选后，点击确认才会启动 [`agentDeploy.ts`](../frontend/src/agentDeploy.ts)。各目标并行，每台设备通过 [`Session.input`](../frontend/src/terminal.ts) 原有队列逐行发送，结果按设备记录。用户可再读取原目标的最新输出，预览后自行决定是否提交给模型。详见[多会话协作](session-api.md#多会话协作)与[数据边界](data-security.md#助手与模型服务)。
 
 ## 演进边界
 
-计划目录中的 Rust `workspace/`、独立任务授权和跨设备依赖编排仍属设计方案。当前助手依赖打开的工作区和终端视图，无法离开窗口在后台续跑任务。不同协议适配器之间始终不互相调用。
+本期不引入 Workspace 产品层和协议保活。独立后台服务、跨设备事务和自动回滚仍不在当前实现中。不同协议适配器之间始终不互相调用。

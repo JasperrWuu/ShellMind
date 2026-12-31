@@ -7,6 +7,7 @@ import {
   onMounted,
   onUnmounted,
   computed,
+  provide,
   watch,
 } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -156,6 +157,33 @@ function launch(p: Profile) {
     connect(p.config.kind, p);
   else submit(p, null, false).catch(showError);
 }
+const agentLocks = ref(new Map<string, { owner: string; title: string }>());
+function ownerOf(t: Session) {
+  return agentLocks.value.get(t.id + "." + t.attempt());
+}
+provide("agent-host", {
+  occupy: (key: string, owner: string, title: string) =>
+    agentLocks.value.set(key, { owner, title }),
+  release: (owner: string) => {
+    for (const [key, entry] of agentLocks.value)
+      if (entry.owner === owner) agentLocks.value.delete(key);
+  },
+  profiles: () => catalog.value.profiles.filter((p) => p.config.kind !== "RDP"),
+  focus: (tab: Session) => {
+    if (!agentModal.value && !form.value && !settings.value)
+      current.value = tab;
+  },
+  open: (profile: Profile) => {
+    if (form.value || mode.value || settings.value || agentModal.value)
+      throw Error("请先关闭连接或设置窗口");
+    const tab = tabs.value.find((t) => t.profile.id === profile.id);
+    if (tab && !["正在连接", "已连接"].includes(tab.state.status)) {
+      retry(tab);
+      return;
+    }
+    launch(profile);
+  },
+});
 async function submit(p: Profile, secret: string | null, save: boolean) {
   const t = reconnect.value;
   const initial = form.value;
@@ -1298,10 +1326,10 @@ function shortcut(e: KeyboardEvent) {
                 @pointerdown="dragTab($event, t)"
                 @click="activate(t)"
                 @dblclick="zoom(t)"
-                :title="t.label + ' · ' + t.state.status"
+                :title="t.label + ' · ' + (ownerOf(t)?.title || t.state.status)"
               >
                 <b :class="{ online: t.state.status === '已连接' }" />{{
-                  t.label
+                  (ownerOf(t) ? "Agent · " : "") + t.label
                 }}
               </button>
               <button

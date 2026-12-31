@@ -32,19 +32,27 @@ export const devices = [
   { name: "SW2", addr: "192.0.2.11:22", role: "接入交换机" },
 ];
 export type Resource = {
+  localOnly?: boolean;
   name: string;
   text?: string;
   file?: File;
   source?: string;
 };
 export type Library = {
+  path?: string;
   id: number;
   name: string;
   files: File[];
   enabled: boolean;
   local: boolean;
 };
-export type Note = { text: string; enabled: boolean };
+export type Note = {
+  text: string;
+  enabled: boolean;
+  device?: string;
+  source?: string;
+  updated?: string;
+};
 export type Stage =
   | "queued"
   | "running"

@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::{net::IpAddr, path::PathBuf};
 mod agent;
 mod credentials;
+// Bind local Agent state to this Windows account, separately from login secrets.
+pub fn seal_agent_state(value: &str) -> Result<Vec<u8>> {
+    credentials::protect(value, b"ShellMind/agent-state/v1")
+}
+pub fn read_agent_state(value: &[u8]) -> Result<String> {
+    credentials::unprotect(value, b"ShellMind/agent-state/v1")
+}
 pub use agent::AgentConfig;
 mod repository;
 pub use repository::Repository;

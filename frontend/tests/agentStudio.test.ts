@@ -165,14 +165,14 @@ it("renders memory as text, keeps the editor draft and cancels script playback o
   await w.get(".tool-sheet form").trigger("submit");
   expect(w.get(".note-row").text()).toContain("<img");
   expect(w.find(".note-row img").exists()).toBe(false);
-  await click(".tool-tabs button:last-child");
+  await click(".tool-tabs button:nth-child(3)");
   await w.get(".tool-sheet textarea").setValue("print(123)");
   await click(".runner button");
   await time(200);
   expect(w.find("progress").exists()).toBe(true);
   await w.get(".tool-sheet").trigger("cancel");
   await click(".tools-link");
-  await click(".tool-tabs button:last-child");
+  await click(".tool-tabs button:nth-child(3)");
   expect(w.get<HTMLTextAreaElement>(".tool-sheet textarea").element.value).toBe(
     "print(123)",
   );

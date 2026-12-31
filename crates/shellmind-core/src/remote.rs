@@ -334,6 +334,9 @@ impl Connection {
                 }
                 action = self.rx.recv() => match action {
                     Some(Action::Ack(n)) => window.ack(n),
+                    Some(Action::Automation(bytes,valid)) if !ended && valid.load(std::sync::atomic::Ordering::Acquire) => {
+                        timeout(LIMIT, io.write(Action::Input(bytes))).await.map_err(|_| "写入超时，执行结果未知")??;
+                    }
                     Some(a @ (Action::Input(_) | Action::Size(_))) if !ended => {
                         timeout(LIMIT, io.write(a)).await.map_err(|_| "写入超时，执行结果未知")??;
                     }

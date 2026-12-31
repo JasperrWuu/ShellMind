@@ -2,9 +2,12 @@
 mod agent;
 mod clipboard;
 mod connections;
+mod extensions;
 mod local_ip;
 mod logs;
+mod observe;
 mod rdp;
+mod runtime;
 use connections::*;
 use serde::{Deserialize, Serialize};
 use shellmind_core::config::{Config, Repository, SavedLogin, Store};
@@ -102,18 +105,25 @@ async fn open(
     channel: Channel,
     logs: State<'_, logs::Logs>,
     name: Option<String>,
+    hub: State<'_, observe::Hub>,
 ) -> Result<()> {
     let secret = login_secret(&store, &config, secret, saved).await?;
     let logs = logs.inner().clone();
     let key = (target.session, target.attempt);
     let (name, auto) = logs::device(&config, name.as_deref().unwrap_or(""));
+    let dest: Target = target.into();
+    let tap = hub.tap(dest, matches!(config, Config::Terminal { .. }));
+    let send = session_channel(channel, logs, key, (name, auto));
     state.connect(
-        target.into(),
+        dest,
         size,
         config,
         secret,
         store.inner().clone(),
-        session_channel(channel, logs, key, (name, auto)),
+        move |event| {
+            tap(&event);
+            send(event)
+        },
     )
 }
 
@@ -149,21 +159,40 @@ fn session_channel(
     }
 }
 #[tauri::command]
-fn input(state: State<Sessions>, target: Address, seq: u32, bytes: Vec<u8>) -> Result<()> {
-    state.input(target.into(), seq, bytes)
+fn input(
+    state: State<Sessions>,
+    hub: State<observe::Hub>,
+    target: Target,
+    seq: u32,
+    bytes: Vec<u8>,
+) -> Result<()> {
+    hub.manual(target, || state.input(target, seq, bytes))
 }
 #[tauri::command]
 fn resize(state: State<Sessions>, target: Address, cols: u16, rows: u16) -> Result<()> {
     state.resize(target.into(), cols, rows)
 }
 #[tauri::command]
-fn ack(state: State<Sessions>, target: Address, seq: u32) -> Result<()> {
-    state.ack(target.into(), seq)
+fn ack(
+    state: State<Sessions>,
+    hub: State<observe::Hub>,
+    target: Target,
+    seq: u32,
+    prompt: Option<String>,
+) -> Result<()> {
+    state.ack(target, seq)?;
+    hub.ack(target, seq, prompt.unwrap_or_default());
+    Ok(())
 }
 #[tauri::command]
 async fn stop(app: tauri::AppHandle, target: Address, remove: bool) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        app.state::<Sessions>().stop(target.into(), remove)
+        let dest: Target = target.into();
+        app.state::<Sessions>().stop(dest, remove)?;
+        if remove {
+            app.state::<observe::Hub>().forget(dest.session);
+        }
+        Ok(())
     })
     .await
     .map_err(|_| "无法清理会话")?
@@ -175,6 +204,9 @@ fn answer(state: State<Sessions>, target: Address, accept: bool) -> Result<()> {
 fn main() {
     tauri::Builder::default()
         .manage(Sessions::default())
+        .manage(observe::Hub::default())
+        .manage(runtime::Runs::default())
+        .manage(extensions::Workers::default())
         .manage(agent::Agent(tokio::sync::watch::channel(0).0))
         .on_window_event(|window, event| {
             if matches!(
@@ -199,6 +231,24 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            observe::get_session_history,
+            observe::history_attempts,
+            observe::execute_command,
+            observe::get_command,
+            observe::read_command_output,
+            observe::command_risk,
+            runtime::start_run,
+            runtime::stop_run,
+            runtime::model_step,
+            runtime::task_storage,
+            runtime::export_file,
+            runtime::extend_run,
+            extensions::bridge,
+            extensions::close_bridge,
+            extensions::library,
+            extensions::library_document,
+            extensions::pick_source,
+            extensions::python_info,
             agent::load_agent,
             agent::save_agent,
             agent::ask_agent,

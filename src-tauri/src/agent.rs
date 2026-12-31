@@ -10,15 +10,12 @@ use std::{net::IpAddr, time::Duration};
 use tauri::State;
 use tokio::sync::watch;
 
-fn endpoint(value: &str) -> Result<Url> {
+pub(crate) fn endpoint(value: &str) -> Result<Url> {
     let value = value.trim().trim_end_matches('/');
     let mut url = Url::parse(value).map_err(|_| "请填写完整的 API 地址")?;
-    let host = url.host_str().ok_or("请填写 API 主机名")?;
-    let local = host == "localhost"
-        || host == "[::1]"
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-    if url.scheme() != "https" && !(local && url.scheme() == "http") {
-        return Err("远程 API 请使用 HTTPS，只有本机服务可用 HTTP".into());
+    url.host_str().ok_or("请填写 API 主机名")?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("API 地址须使用 HTTP 或 HTTPS".into());
     }
     if value.len() > 2048
         || !url.username().is_empty()
@@ -34,6 +31,18 @@ fn endpoint(value: &str) -> Result<Url> {
         url.set_path(&format!("{path}/chat/completions"));
     }
     Ok(url)
+}
+pub(crate) fn consent(url: &Url, confirmed: Option<&str>) -> Result<()> {
+    let host = url.host_str().unwrap_or_default();
+    if url.scheme() == "http"
+        && host != "localhost"
+        && host != "[::1]"
+        && !host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        && confirmed != Some(url.as_str())
+    {
+        return Err("请先确认未加密的 HTTP 接收地址".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -142,6 +151,19 @@ async fn complete(
     }
     let content = user_message(question, contexts)?;
     messages.push(json!({"role":"user","content":content}));
+    let data = request(
+        url,
+        key,
+        json!({"model":model,"messages":messages,"stream":false}),
+    )
+    .await?;
+    answer_text(&data, contexts)
+}
+pub(crate) async fn request(
+    url: Url,
+    key: Option<&str>,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value> {
     // Use the Windows trust store and never forward a conversation on redirect.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = Client::builder()
@@ -151,9 +173,7 @@ async fn complete(
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(|_| "无法初始化模型客户端")?;
-    let mut request = client
-        .post(url)
-        .json(&json!({"model":model,"messages":messages,"stream":false}));
+    let mut request = client.post(url).json(&payload);
     if let Some(key) = key {
         request = request.bearer_auth(key);
     }
@@ -178,6 +198,9 @@ async fn complete(
     }
     let data: serde_json::Value = serde_json::from_slice(&body)
         .map_err(|_| "返回格式不正确，请使用兼容 Chat Completions 的接口")?;
+    Ok(data)
+}
+fn answer_text(data: &serde_json::Value, contexts: &[Context]) -> Result<String> {
     let choice = &data["choices"][0];
     // A valid-looking block in an interrupted response may be just one step
     // of an incomplete change. Some compatible local servers omit this field.
@@ -219,8 +242,10 @@ pub async fn ask_agent(
     history: Vec<Turn>,
     question: String,
     contexts: Option<Vec<Context>>,
+    confirmed: Option<String>,
 ) -> Result<String> {
     let url = endpoint(&address)?;
+    consent(&url, confirmed.as_deref())?;
     if question.trim().is_empty()
         || question.len() > 96 * 1024
         || history.len() > 12
@@ -263,20 +288,25 @@ mod tests {
     };
 
     #[test]
-    fn accepts_bases_and_full_urls_but_rejects_remote_http_and_embedded_keys() {
+    fn accepts_bases_and_full_urls_but_requires_exact_http_consent() {
         for base in [
             "http://127.0.0.1:11434/v1",
             "http://[::1]:8080/v1",
             "http://localhost:1234/v1",
             "https://example.org/api/v1",
+            "http://192.168.1.20:8000/v1",
+            "http://example.org",
         ] {
             let full = format!("{base}/chat/completions");
             assert_eq!(endpoint(&format!("{base}/")).unwrap().as_str(), full);
             assert_eq!(endpoint(&full).unwrap().as_str(), full);
         }
+        let remote = endpoint("http://localhost.example.org").unwrap();
+        assert!(consent(&remote, None).is_err());
+        assert!(consent(&remote, Some("http://example.org")).is_err());
+        assert!(consent(&remote, Some(remote.as_str())).is_ok());
+        assert!(consent(&endpoint("http://127.0.0.1").unwrap(), None).is_ok());
         for invalid in [
-            "http://example.org",
-            "http://localhost.example.org",
             "https://example.org?key=BAD",
             "https://name:BAD@example.org",
             "file:///a",
@@ -364,6 +394,37 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn loopback_agent_sends_tools_and_returns_the_corresponding_receipt() {
+        let (url, server) = mock(
+            200,
+            r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"type":"function","id":"step1","function":{"name":"read_screen","arguments":"{\"target\":\"2.1\"}"}}]}}]}"#,
+        );
+        let mut payload = json!({
+            "model":"local", "stream":false,
+            "messages":[{"role":"user","content":"inspect"}],
+            "tools":[{"type":"function","function":{"name":"read_screen","parameters":{"type":"object"}}}]
+        });
+        let reply = request(url, None, payload.clone()).await.unwrap();
+        assert_eq!(server.join().unwrap().1, payload);
+        let turn = crate::runtime::message(&reply).unwrap();
+        assert_eq!(turn["tool_calls"][0]["function"]["name"], "read_screen");
+        let receipt =
+            json!({"role":"tool","tool_call_id":turn["tool_calls"][0]["id"],"content":"SW2 up"});
+        let messages = payload["messages"].as_array_mut().unwrap();
+        messages.extend([turn, receipt]);
+        let (url, server) = mock(
+            200,
+            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"SW2 up"}}]}"#,
+        );
+        let result = request(url, None, payload).await.unwrap();
+        let sent = server.join().unwrap().1;
+        assert_eq!(sent["messages"][2]["tool_call_id"], "step1");
+        assert_eq!(
+            crate::runtime::message(&result).unwrap()["content"],
+            "SW2 up"
+        );
+    }
     #[tokio::test]
     async fn snapshots_are_data_in_one_user_message_and_reply_is_only_a_draft() {
         let (url, server) = mock(

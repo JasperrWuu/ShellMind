@@ -598,6 +598,8 @@
   margin: 12px auto;
 }
 .tool-tabs {
+  overflow-x: auto;
+  white-space: nowrap;
   display: flex;
   gap: 16px;
   flex: none;
@@ -615,6 +617,47 @@
 .folder-entry,
 .note-row {
   border-top: 1px solid var(--line);
+}
+.live-step summary,
+.agent-sheet summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.live-step .step {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+}
+.live-step[open] summary {
+  color: var(--accent);
+}
+.live-step .step span,
+.live-summary {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.live-step pre {
+  max-height: 240px;
+}
+.skill-list {
+  overflow: auto;
+  max-height: 150px;
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 6px;
+  padding: 5px;
+}
+.skill-list button {
+  justify-content: start;
+  text-align: left;
+  width: 100%;
+  font-size: 13px;
+}
+.skill-list button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
 }
 .folder-label {
   flex: 1;

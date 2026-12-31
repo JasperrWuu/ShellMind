@@ -24,6 +24,13 @@ import {
   type Job,
 } from "./agentPreview";
 import "./studio.css";
+import { documentText, structured, saveReport } from "./agentDocuments";
+
+import type { Skill } from "./agentServices";
+import { useLive, ended, type Plan, type LiveJob } from "./liveAgent";
+import AgentLive from "./AgentLive.vue";
+import AgentScope from "./AgentScope.vue";
+import AgentHistory from "./AgentHistory.vue";
 
 const props = defineProps<{
   tabs: Session[];
@@ -43,7 +50,15 @@ const listing = ref(false),
   scenario = ref(0),
   targets = ref([0, 1]);
 const sheet = ref<
-  "tools" | "file" | "scope" | "start" | "context" | "review" | "remove"
+  | "history"
+  | "live"
+  | "tools"
+  | "file"
+  | "scope"
+  | "start"
+  | "context"
+  | "review"
+  | "remove"
 >();
 const controls = ref<HTMLElement>(),
   field = ref<HTMLTextAreaElement>(),
@@ -60,10 +75,85 @@ const menu = ref<"add" | "mode">(),
 const files = ref<Resource[]>([]);
 const resources = reactive<ToolState>({
   libraries: [],
+  skills: [],
+  servers: [],
   notes: [],
   interpreter: "",
 });
 const scratch = reactive(pythonDraft([0]));
+const live = useLive(props, resources, scratch);
+const real = live.job,
+  liveJobs = live.jobs;
+const manualDemo = ref(false);
+const connected = computed(
+  () => !!props.endpoint && !!props.model && !manualDemo.value,
+);
+const scopeOnly = ref(false),
+  access = ref<string[]>(),
+  script = ref(""),
+  resume = ref<LiveJob>(),
+  chosenSkill = ref<Skill>();
+const skillIndex = ref(0);
+const matches = computed(() =>
+  draft.value.startsWith("/") && !draft.value.includes(" ")
+    ? resources.skills.filter(
+        (s) => s.enabled && s.name.startsWith(draft.value.slice(1)),
+      )
+    : [],
+);
+watch(draft, () => (skillIndex.value = 0));
+function choose(s: Skill) {
+  chosenSkill.value = s;
+  sheet.value = undefined;
+  draft.value = draft.value.replace(/^\/\S*\s*/, "");
+  nextTick(() => field.value?.focus());
+}
+function skillKeys(e: KeyboardEvent) {
+  if (!matches.value.length || e.isComposing) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    skillIndex.value =
+      (skillIndex.value +
+        (e.key === "ArrowDown" ? 1 : -1) +
+        matches.value.length) %
+      matches.value.length;
+  }
+  if (e.key === "Escape") {
+    draft.value = "";
+    e.stopPropagation();
+  }
+}
+function launchLive(only = false, python = "", prior?: LiveJob) {
+  scopeOnly.value = only;
+  script.value = python;
+  resume.value = prior;
+  previewTitle.value =
+    prior?.title || (python ? "运行 Python 脚本" : draft.value.trim());
+  sheet.value = "live";
+}
+function runLive(plan: Plan) {
+  sheet.value = undefined;
+  listing.value = false;
+  current.value = 0;
+  error.value = "";
+  if (!plan.resume && !plan.script) {
+    files.value = [];
+    draft.value = "";
+    chosenSkill.value = undefined;
+  }
+  void live.start(plan);
+}
+async function exportPreview(ext?: string) {
+  try {
+    copyState.value =
+      (await saveReport(
+        ext ? "任务报告." + ext : preview.value?.name || "报告.md",
+        fileText.value,
+      )) || "";
+  } catch (e) {
+    copyState.value = String(e);
+  }
+}
 const availableTabs = computed(() => props.tabs.filter(available));
 const following = computed(
   () =>
@@ -92,7 +182,8 @@ async function copyText() {
   }
 }
 const noteDrafts = new Map<number, string>();
-watch(waiting, (v) => emit("attention", v));
+watch([waiting, live.pending], ([v, n]) => emit("attention", v + n));
+
 watch(
   sheet,
   (v) => {
@@ -128,6 +219,9 @@ watch(
 );
 watch([current, listing], () => bottom(true));
 function create() {
+  live.selected.value = "";
+  access.value = undefined;
+  manualDemo.value = false;
   current.value = 0;
   listing.value = false;
   error.value = "";
@@ -228,6 +322,20 @@ watch(sheet, (v, _, onCleanup) => {
   picture.value = "";
   fileText.value = r.text ?? "";
   if (!f) return;
+  if (structured(f.name) && f.size <= 16 * 1024 * 1024) {
+    let active = true;
+    onCleanup(() => (active = false));
+    fileText.value = "正在提取文档正文…";
+    f.arrayBuffer()
+      .then((data) => documentText(f.name, data))
+      .then((text) => {
+        if (active) fileText.value = text;
+      })
+      .catch((e) => {
+        if (active) fileText.value = String(e);
+      });
+    return;
+  }
   if (f.size > 4 * 1024 * 1024) {
     fileText.value = "文件超过 4 MB，仅展示文件名。";
     return;
@@ -266,6 +374,26 @@ function show(r: Resource) {
   sheet.value = "file";
 }
 function begin(i?: number) {
+  if (i === undefined && connected.value) {
+    const match = draft.value.match(/^\/(\S+)\s+([\s\S]+)/);
+    if (match) {
+      const s = resources.skills.find((s) => s.enabled && s.name === match[1]);
+      if (!s) {
+        error.value = "Skill 未启用或不存在";
+        return;
+      }
+      choose(s);
+    }
+    if (
+      chosenSkill.value &&
+      !resources.skills.some((s) => s === chosenSkill.value && s.enabled)
+    ) {
+      error.value = "Skill 已变更，请重新选择";
+      return;
+    }
+    if (draft.value.trim()) launchLive();
+    return;
+  }
   previewTitle.value = i !== undefined ? examples[i].text : draft.value.trim();
   if (!previewTitle.value) return;
   scenario.value =
@@ -313,7 +441,7 @@ function take(j: Job) {
   j.approved = false;
   transition(j, "taken");
 }
-function resume(j: Job) {
+function resumeDemo(j: Job) {
   if (j.status === "offline") j.notes.push("已模拟重连并重新核对设备身份。");
   if (j.status === "taken")
     j.notes.push("已交还控制权，重新核对提示符和配置。");
@@ -341,6 +469,10 @@ function inputKey(e: KeyboardEvent) {
   if (e.isComposing || e.shiftKey) return;
   e.preventDefault();
   if (!e.repeat) {
+    if (!job.value && matches.value.length) {
+      choose(matches.value[skillIndex.value]);
+      return;
+    }
     if (job.value) addNote(job.value);
     else begin();
   }
@@ -353,14 +485,45 @@ function inputKey(e: KeyboardEvent) {
         :job="job"
         @close="hiddenStage = true"
         @take="take(job)"
-        @resume="resume(job)"
+        @resume="resumeDemo(job)"
       />
     </Teleport>
+    <small v-if="live.warning.value" role="alert">{{
+      live.warning.value
+    }}</small>
     <div class="studio-list" v-if="listing">
-      <div class="sheet-line">
-        <strong>任务记录</strong><small>当前窗口 · {{ jobs.length }}</small>
+      <div v-if="liveJobs.length" class="sheet-line">
+        <strong>真实任务</strong><small>本机 · {{ liveJobs.length }}</small>
       </div>
-      <div class="no-jobs" v-if="!jobs.length">
+      <div
+        v-for="j of liveJobs"
+        :key="j.id"
+        class="job-item"
+        :class="{ chosen: j.id === live.selected.value }"
+      >
+        <button
+          @click="
+            current = 0;
+            live.selected.value = j.id;
+            listing = false;
+          "
+        >
+          <span>{{ j.title }}</span><small
+            >{{ j.state }} · {{ j.created }}</small
+          >
+        </button>
+        <button
+          v-if="ended(j) || ['待恢复', '已暂停', '已接管'].includes(j.state)"
+          title="移除本地记录"
+          @click="live.remove(j)"
+        >
+          <Icon name="Trash2" />
+        </button>
+      </div>
+      <div class="sheet-line">
+        <strong>演示任务</strong><small>当前窗口 · {{ jobs.length }}</small>
+      </div>
+      <div class="no-jobs" v-if="!jobs.length && !liveJobs.length">
         <Icon name="History" />还没有任务<button
           class="secondary"
           @click="create"
@@ -376,6 +539,7 @@ function inputKey(e: KeyboardEvent) {
       >
         <button
           @click="
+            live.selected.value = '';
             current = j.id;
             listing = false;
           "
@@ -398,6 +562,16 @@ function inputKey(e: KeyboardEvent) {
         </button>
       </div>
     </div>
+    <AgentLive
+      v-else-if="real"
+      :key="real.id"
+      :job="real"
+      @show="show"
+      @resolve="live.resolve(real, $event)"
+      @stop="live.stop(real, $event)"
+      @resume="launchLive(false, '', real)"
+      @modal="modal = $event"
+    />
     <template v-else-if="!job">
       <div class="studio-start">
         <div class="greeting">
@@ -405,14 +579,28 @@ function inputKey(e: KeyboardEvent) {
             >要处理什么任务？</strong
           >
         </div>
-        <p>输入任务，或从下方示例开始。</p>
+        <p>
+          {{
+            connected
+              ? "输入任务后核对范围，或先体验下方演示。"
+              : "输入任务，或从下方示例开始。"
+          }}
+        </p>
         <div class="examples">
           <button v-for="(ex, i) in examples" :key="i" @click="begin(i)">
             <Icon :name="ex.icon" /><span>{{ ex.label }}</span
             ><Icon name="ChevronRight" />
           </button>
         </div>
-        <div class="preview-note">
+        <div class="preview-note" v-if="endpoint">
+          <Icon name="Info" /><span
+            >{{ connected ? "输入框连接真实模型。" : "当前仅演示。"
+            }}<button @click="manualDemo = !manualDemo">
+              {{ connected ? "切换到演示" : "使用真实模型" }}
+            </button></span
+          >
+        </div>
+        <div class="preview-note" v-else>
           <Icon name="Info" /><span
             >当前使用模拟设备。<button @click="emit('chat')">
               切换到模型问答
@@ -421,7 +609,24 @@ function inputKey(e: KeyboardEvent) {
         </div>
       </div>
       <div class="studio-composer">
+        <div v-if="matches.length" class="skill-list">
+          <button
+            v-for="(s, i) of matches"
+            :key="s.path"
+            :aria-pressed="i === skillIndex"
+            @click="choose(s)"
+          >
+            /{{ s.name }} · {{ s.description }}
+          </button>
+        </div>
         <div class="compose-box">
+          <button
+            v-if="chosenSkill"
+            class="quiet"
+            @click="chosenSkill = undefined"
+          >
+            /{{ chosenSkill.name }} <Icon name="X" />
+          </button>
           <div class="attachments" v-if="files.length">
             <div v-for="(f, i) of files" :key="i">
               <button :title="f.name" @click="show(f)">
@@ -445,6 +650,7 @@ function inputKey(e: KeyboardEvent) {
             maxlength="12000"
             placeholder="描述要完成的任务…"
             aria-label="任务目标"
+            @keydown="skillKeys"
             @keydown.enter="inputKey"
           />
           <div
@@ -469,10 +675,16 @@ function inputKey(e: KeyboardEvent) {
             <button
               title="任务访问范围"
               aria-label="任务访问范围"
-              @click="sheet = 'scope'"
+              @click="connected ? launchLive(true) : (sheet = 'scope')"
             >
               <Icon name="SquareTerminal" />{{
-                targets.length === 2 ? "全部会话" : assigned
+                connected
+                  ? access
+                    ? access.length + " 个会话"
+                    : "全部会话"
+                  : targets.length === 2
+                    ? "全部会话"
+                    : assigned
               }}
             </button>
             <button
@@ -487,7 +699,7 @@ function inputKey(e: KeyboardEvent) {
             </button>
             <button
               class="go"
-              aria-label="预览任务"
+              :aria-label="connected ? '确认任务范围' : '预览任务'"
               title="预览任务 · Enter"
               :disabled="!draft.trim()"
               @click="begin()"
@@ -537,8 +749,25 @@ function inputKey(e: KeyboardEvent) {
               >
                 <Icon name="History" />引用最近输出
               </button>
+              <button
+                role="menuitem"
+                :disabled="
+                  !tabs.some(
+                    (t) => t.profile.config.kind !== 'RDP' && t.attempt(),
+                  )
+                "
+                @click="sheet = 'history'"
+              >
+                <Icon name="History" />浏览完整历史
+              </button>
               <button role="menuitem" @click="tools(0)">
                 <Icon name="FolderOpen" />引用知识库文件
+              </button>
+              <button role="menuitem" @click="tools(3)">
+                <Icon name="Sparkles" />Skills
+              </button>
+              <button role="menuitem" @click="tools(4)">
+                <Icon name="Panes" />MCP
               </button>
             </div>
             <div v-if="menu === 'mode'" class="dock-menu mode-menu" role="menu">
@@ -580,7 +809,7 @@ function inputKey(e: KeyboardEvent) {
     </template>
     <template v-else>
       <div class="task-bar">
-        <span>模拟任务</span><span>{{ modes[job.mode].name }}</span>
+        <span>演示任务</span><span>{{ modes[job.mode].name }}</span>
         <button
           v-if="stage"
           class="quiet"
@@ -627,7 +856,7 @@ function inputKey(e: KeyboardEvent) {
           @python="tools(2)"
           @review="sheet = 'review'"
           @reject="reject"
-          @resume="resume(job)"
+          @resume="resumeDemo(job)"
           @offline="
             job.approved = false;
             transition(job, 'offline');
@@ -669,7 +898,7 @@ function inputKey(e: KeyboardEvent) {
             </button>
             <button
               v-if="job.status === 'paused' || job.status === 'taken'"
-              @click="resume(job)"
+              @click="resumeDemo(job)"
             >
               {{ job.status === "taken" ? "交还 Agent" : "继续" }}
             </button>
@@ -704,12 +933,46 @@ function inputKey(e: KeyboardEvent) {
         </template>
       </div>
     </template>
+    <AgentHistory
+      v-if="sheet === 'history'"
+      :tabs="tabs"
+      :current="props.current"
+      @close="sheet = undefined"
+      @attach="attach([$event])"
+    />
+    <AgentScope
+      v-if="sheet === 'live'"
+      :scope-only="scopeOnly"
+      :title="previewTitle"
+      :mode="script ? 1 : (resume?.mode ?? mode)"
+      :state="resources"
+      :endpoint="endpoint || ''"
+      :model="model"
+      :tabs="tabs"
+      :host="live.host"
+      :files="resume ? [] : files"
+      :skill="resume ? undefined : chosenSkill"
+      :script="script"
+      :resume="resume"
+      :scope="resume ? resume.devices.map((d) => d.key) : access"
+      @close="sheet = undefined"
+      @scope="
+        access = $event;
+        sheet = undefined;
+      "
+      @run="runLive"
+    />
     <AgentTools
       v-if="sheet === 'tools'"
+      :devices-in-scope="
+        availableTabs.map((t) => t.profile.config.kind + ' · ' + describe(t))
+      "
       :state="resources"
       :editor="job?.editor ?? scratch"
       :tab="toolTab"
-      :can-attach="!job && !listing"
+      :can-attach="!job && !listing && !real"
+      @skill="choose"
+      @python="launchLive(false, $event)"
       @close="sheet = undefined"
       @attach="attach([$event])"
     />
@@ -832,6 +1095,11 @@ function inputKey(e: KeyboardEvent) {
       <pre v-else>{{ fileText || "没有可预览的内容" }}</pre>
       <template #actions
         ><small role="status">{{ copyState || "当前窗口 · 本地预览" }}</small>
+        <button v-if="preview.text" @click="exportPreview()">另存为</button>
+        <template v-if="preview.text && preview.name.endsWith('.md')"
+          ><button @click="exportPreview('docx')">Word</button
+          ><button @click="exportPreview('xlsx')">Excel</button></template
+        >
         <button v-if="preview.text" @click="copyText">复制内容</button
         ><button @click="sheet = undefined">关闭</button></template
       >

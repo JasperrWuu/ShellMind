@@ -203,7 +203,12 @@ export function session(initial: Profile, bridge?: InputBridge) {
     let parsed = 0;
     x.onWriteParsed(() => {
       if (!parsed || !online()) return;
-      invoke("ack", { target: dest, seq: parsed }).catch((e) => {
+      const b = x.buffer?.active;
+      const prompt = b
+        ?.getLine(b.baseY + b.cursorY)
+        ?.translateToString?.(true)
+        ?.slice(0, 512);
+      invoke("ack", { target: dest, seq: parsed, prompt }).catch((e) => {
         if (online()) report(e);
       });
       parsed = 0;

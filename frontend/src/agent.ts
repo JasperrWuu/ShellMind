@@ -7,6 +7,20 @@ export type AgentConfig = {
   models: string[];
   hasKey: boolean;
 };
+export function localReceiver(address: string) {
+  try {
+    const host = new URL(address).hostname;
+    return (
+      host === "localhost" ||
+      host === "[::1]" ||
+      /^127\.\d+\.\d+\.\d+$/.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+export const insecureReceiver = (url: string) =>
+  /^http:\/\//i.test(url) && !localReceiver(url);
 export type Quote = {
   label: string;
   text: string;

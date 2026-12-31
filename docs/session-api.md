@@ -2,7 +2,25 @@
 
 [开发手册](../README.md) / 会话接口
 
-终端与助手共用文本会话的读写路径。**当前助手支持本地读取多个会话、按设备审核并下发命令、手动回读。** 模型只接收用户提交的内容并返回文本。[多会话协作](#多会话协作)说明当前实现，文末另列早期拟定的通用工具接口和后续规划。
+终端、AI Agent 和 Python 共用文本会话的读写路径。[多会话协作](#多会话协作)说明「问答」中的手动流程。下节记录当前 Agent 的 Tauri IPC，后续契约中的示意签名不直接作为调用接口。
+
+## Agent 运行接口
+
+每个目标使用数值对 `{session, attempt}`。每次重连均需重新选择目标。以下接口供桌面宿主使用，不对网络开放。
+
+| 入口 | 调用与语义 |
+| --- | --- |
+| `history_attempts` | 传入 `session`，列出该标签仍可查询的连接轮次 |
+| `get_session_history` | 传入 `query: {target, cursor?, until?, forward?, query?, fromMs?, toMs?, commandId?, limit?}`。默认从末尾向前，返回条目按序号升序。用 `nextCursor` 续页并把首次 `highWatermark` 作为 `until` 固定上界。增量读取用 `forward: true` 和上次上界作为游标。按 `hasMore` 翻页，筛选后空页也可能有下一页 |
+| `start_run` / `extend_run` | 传入 `scope: {run, address, confirmed?, model, mode, targets}`。模式 0、1、2 分别表示只读、Agent、自主。宿主打开授权的已保存连接后用 `{run,target}` 扩展范围 |
+| `command_risk` / `execute_command` | 先传入 `target, command` 判断风险，再传入 `request: {run, target, requestId, command, expectedSeq, timeoutMs, paging}` 和独立的 `approved`。同一运行中相同请求复用命令编号，改变正文不得沿用编号。提交只表示进入队列 |
+| `get_command` | 传入 `id` 轮询，前端间隔约 120 ms，轮询推进分页和超时判断。`status` 反映操作阶段，`outcome` 反映推断结果。另查 `attribution`、`outputRange`、`output`、`truncated` 和 `gaps` |
+| `read_command_output` | 传入 `id, cursor?` 按正序分段读取该命令的回显。正在执行时只能看到已采集部分 |
+| `stop_run` | 传入 `run`，撤销待写令牌并释放占用。已交付的输入无法撤回。结果不明时禁止自动重放 |
+
+历史保存解码、过滤后的输出帧。每轮最多 1 GiB 或 200 万帧，临时文件随标签关闭释放。每页默认 64 帧，最多 256 帧。检查 `pendingFrames`、`gaps` 和 `connectionEnded`，不要把慢写入或缺口理解为空输出。关键词匹配按帧进行。清屏和光标重绘有标记，记录不是完整屏幕录像。
+
+命令边界依赖 xterm 解析确认、提示符和静默时间，当前没有可靠的进程退出码。允许分页时仅对识别的分页提示续页，最多 32 次。密码、交互确认、超时和断线交还人工处理。异步告警、特殊提示符和厂商错误文本可能影响判断，变更后仍需用独立查询验证。
 
 ## 契约约定
 

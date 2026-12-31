@@ -22,6 +22,8 @@ import AgentAnswer from "./AgentAnswer.vue";
 import AgentContext from "./AgentContext.vue";
 import AgentReview from "./AgentReview.vue";
 import AgentStudio from "./AgentStudio.vue";
+import { insecureReceiver } from "./agent";
+import AgentSheet from "./AgentSheet.vue";
 import "./agentDialogs.css";
 import Icon from "./Icon.vue";
 import SelectMenu from "./SelectMenu.vue";
@@ -38,6 +40,8 @@ const props = defineProps<{
 defineEmits<{ attention: [count: number] }>();
 const tasks = ref(props.initialView !== "chat");
 const studioModal = ref(false);
+const httpConfirm = ref(""),
+  httpAccepted = ref("");
 const studio = ref<InstanceType<typeof AgentStudio>>();
 const waiting = ref(0);
 const modal = defineModel<boolean>("modal", { required: true });
@@ -182,6 +186,7 @@ function changeModel(model: string) {
   } else thread.value.model = model;
 }
 function saved(value: AgentConfig) {
+  httpAccepted.value = "";
   if (config.value && config.value.endpoint !== value.endpoint) {
     history.value = [];
     thread.value = blank();
@@ -225,6 +230,14 @@ async function ask() {
   const question = target.draft.trim();
   const provider = config.value;
   if (!provider || !question || pending.value) return;
+  if (
+    insecureReceiver(provider.endpoint) &&
+    httpAccepted.value !== provider.endpoint
+  ) {
+    httpConfirm.value = provider.endpoint;
+    modal.value = true;
+    return;
+  }
   const quotes = target.quotes.map((q) => ({ ...q }));
   if (quotes.some((q) => !q.text.trim())) {
     error.value = "请填写或移除空白引用。";
@@ -241,6 +254,9 @@ async function ask() {
   bottom();
   try {
     const answer = await invoke<string>("ask_agent", {
+      ...(insecureReceiver(provider.endpoint)
+        ? { confirmed: httpAccepted.value }
+        : {}),
       id,
       address: provider.endpoint,
       model: target.model,
@@ -332,6 +348,40 @@ function submit(e: KeyboardEvent) {
         </button>
       </template>
     </div>
+    <AgentSheet
+      v-if="httpConfirm"
+      title="确认未加密连接"
+      icon="ShieldQuestionMark"
+      @close="
+        httpConfirm = '';
+        modal = false;
+      "
+    >
+      <p>{{ httpConfirm }}</p>
+      <p>
+        连接未加密，密钥、问题和引用的终端内容可能被读取或篡改。是否向此地址发送？
+      </p>
+      <template #actions
+        ><button
+          @click="
+            httpConfirm = '';
+            modal = false;
+          "
+        >
+          取消</button
+        ><button
+          class="primary"
+          @click="
+            httpAccepted = httpConfirm;
+            httpConfirm = '';
+            modal = false;
+            ask();
+          "
+        >
+          确认并发送
+        </button></template
+      >
+    </AgentSheet>
     <AgentStudio
       ref="studio"
       v-show="tasks"
@@ -611,7 +661,7 @@ function submit(e: KeyboardEvent) {
       <button
         class="tools-link"
         v-if="tasks"
-        title="知识库、记忆和 Python 工具"
+        title="知识库、记忆、Python、Skills 和 MCP"
         @click="studio?.tools()"
       >
         <Icon name="Settings" />工具

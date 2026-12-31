@@ -18,7 +18,7 @@ use tokio::sync::{mpsc as queue, watch};
 use tokio::time::{Instant as Deadline, sleep_until};
 
 pub type Result<T> = std::result::Result<T, String>;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     pub session: u32,
     pub attempt: u32,
@@ -32,6 +32,7 @@ pub enum Event {
 enum Action {
     Answer(bool),
     Input(Vec<u8>),
+    Automation(Vec<u8>, Arc<AtomicBool>),
     Size(PtySize),
     Ack(u32),
 }
@@ -195,6 +196,13 @@ impl Sessions {
             return Err("单次输入超过 32 KiB".into());
         }
         self.send(t, Action::Input(bytes), Some(n))
+    }
+    // Automation shares the transport queue but never consumes a keyboard sequence.
+    pub fn automation(&self, t: Target, bytes: Vec<u8>, valid: Arc<AtomicBool>) -> Result<()> {
+        if bytes.len() > 32768 || !valid.load(Ordering::Acquire) {
+            return Err("操作已撤销或输入过长".into());
+        }
+        self.send(t, Action::Automation(bytes, valid), None)
     }
     pub fn resize(&self, t: Target, cols: u16, rows: u16) -> Result<()> {
         self.send(t, Action::Size(size(cols, rows)?), None)
@@ -366,12 +374,15 @@ fn run(
             }
         }
     });
-    let (tx, input) = mpsc::sync_channel::<Vec<u8>>(32);
+    let (tx, input) = mpsc::sync_channel::<(Vec<u8>, Option<Arc<AtomicBool>>)>(32);
     let cancelled = stop.clone();
     let write = thread::spawn(move || {
-        while let Ok(data) = input.recv() {
+        while let Ok((data, valid)) = input.recv() {
             if *cancelled.borrow() {
                 break;
+            }
+            if valid.is_some_and(|v| !v.load(Ordering::Acquire)) {
+                continue;
             }
             if writer.write_all(&data).is_err() {
                 break;
@@ -413,7 +424,10 @@ fn run(
                 action = rx.recv() => match action {
                     Some(Action::Ack(n)) => window.ack(n),
                     Some(Action::Input(bytes)) if !eof => {
-                        tx.try_send(bytes).map_err(|_| "输入繁忙，写入结果未知")?
+                        tx.try_send((bytes,None)).map_err(|_| "输入繁忙，写入结果未知")?
+                    }
+                    Some(Action::Automation(bytes,valid)) if !eof => {
+                        tx.try_send((bytes,Some(valid))).map_err(|_| "输入繁忙，写入结果未知")?
                     }
                     Some(Action::Size(s)) => {
                         if let Some(p) = &master {

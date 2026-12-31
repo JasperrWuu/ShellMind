@@ -10,25 +10,112 @@ import {
   scriptFor,
   type PythonDraft,
 } from "./agentPreview";
-export type ToolState = {
+import { invoke } from "@tauri-apps/api/core";
+import { lookupLibrary } from "./agentDocuments";
+import AgentExtensions from "./AgentExtensions.vue";
+import type { Extras, Skill } from "./agentServices";
+export type ToolState = Extras & {
   libraries: Library[];
   notes: Note[];
   interpreter: string;
 };
 const props = defineProps<{
   state: ToolState;
+  devicesInScope: string[];
   editor: PythonDraft;
   tab: number;
   canAttach: boolean;
 }>();
-const emit = defineEmits<{ close: []; attach: [file: Resource] }>();
-const tabs = ["知识库", "长期记忆", "Python 工具"];
+const emit = defineEmits<{
+  close: [];
+  attach: [file: Resource];
+  skill: [item: Skill];
+  python: [script: string];
+}>();
+const tabs = ["知识库", "长期记忆", "Python 工具", "Skills", "MCP"];
+const hits = ref<{ file: string; line?: number; match?: string }[]>([]);
+async function folder() {
+  try {
+    const path = await invoke<string | null>("pick_source", { kind: "folder" });
+    if (!path) return;
+    const libs = props.state.libraries;
+    if (libs.some((l) => l.path === path)) throw Error("目录已添加");
+    const id = (libs.at(-1)?.id ?? 0) + 1;
+    libs.push({
+      id,
+      path,
+      name: path.split(/[\\/]/).at(-1) || path,
+      local: true,
+      enabled: true,
+      files: [],
+    });
+    selected.value = id;
+    search.value = "";
+    await lookup();
+  } catch (e) {
+    hint.value = String(e);
+  }
+}
+async function lookup(file?: string, line = 1) {
+  const lib = library.value;
+  if (!lib?.path) return;
+  try {
+    const result = await lookupLibrary(
+      lib.path,
+      search.value,
+      file,
+      Math.max(0, line - 1),
+    );
+    if (library.value !== lib) return;
+    if (file) {
+      emit("attach", {
+        name: lib.name + " / " + file + " · " + line,
+        text: result.text + (result.more ? "\n…分段引用" : ""),
+        localOnly: lib.local,
+      });
+      return;
+    }
+    hits.value = result.hits;
+    hint.value = result.partial ? "部分匹配，缩小范围以继续" : "";
+  } catch (e) {
+    hint.value = String(e);
+  }
+}
+async function interpreter() {
+  try {
+    const info = await invoke<{ path: string; version: string }>(
+      "python_info",
+      { path: props.state.interpreter.trim() },
+    );
+    props.state.interpreter = info.path;
+    hint.value = info.version;
+  } catch (e) {
+    hint.value = String(e);
+  }
+}
+async function saveScript() {
+  try {
+    hint.value =
+      (await invoke<string>("export_file", {
+        name: "script.py",
+        text: props.editor.script,
+      })) || "";
+  } catch (e) {
+    hint.value = String(e);
+  }
+}
+function example() {
+  props.editor.script = scriptFor(props.editor.targets).replace(
+    /for name in \[.*\]/,
+    "for name in task.sessions",
+  );
+}
 const page = ref(props.tab),
-  dir = ref<HTMLInputElement>(),
   selected = ref<number>(),
   search = ref(""),
   hint = ref(""),
   draft = ref(""),
+  noteDevice = ref(""),
   editing = ref(-1),
   ticks = ref(0),
   running = ref(false),
@@ -36,36 +123,21 @@ const page = ref(props.tab),
 const library = computed(() =>
   props.state.libraries.find((l) => l.id === selected.value),
 );
-const results = computed(
-  () =>
-    library.value?.files.filter((f) =>
-      f.webkitRelativePath
-        .toLowerCase()
-        .includes(search.value.trim().toLowerCase()),
-    ) ?? [],
-);
-function addFolder(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const files = Array.from(input.files ?? []);
-  input.value = "";
-  if (!files.length) return;
-  const name = files[0].webkitRelativePath.split("/")[0];
-  const libs = props.state.libraries;
-  const id = (libs.at(-1)?.id ?? 0) + 1;
-  libs.push({ name, id, files, enabled: true, local: true });
-  selected.value = id;
-  search.value = "";
-}
 function saveNote() {
   if (!draft.value.trim()) return;
   const notes = props.state.notes;
-  if (editing.value < 0)
-    notes.push({ text: draft.value.trim(), enabled: true });
-  else notes[editing.value].text = draft.value.trim();
-  editing.value = -1;
-  draft.value = "";
+  const entry = {
+    text: draft.value.trim(),
+    device: noteDevice.value,
+    source: "手动录入",
+    updated: new Date().toLocaleString(),
+  };
+  if (editing.value < 0) notes.push({ ...entry, enabled: true });
+  else Object.assign(notes[editing.value], entry);
+  resetNote();
 }
 function resetNote() {
+  noteDevice.value = "";
   editing.value = -1;
   draft.value = "";
 }
@@ -133,20 +205,14 @@ async function load(e: Event) {
     <template v-if="page === 0">
       <div class="sheet-line">
         <strong>本地目录</strong
-        ><button class="quiet" @click="dir?.click()">
+        ><button class="quiet" @click="folder">
           <Icon name="FolderPlus" />添加目录
         </button>
       </div>
-      <input
-        hidden
-        type="file"
-        webkitdirectory
-        multiple
-        ref="dir"
-        @change="addFolder"
-      />
+
       <p v-if="!state.libraries.length" class="sheet-note">
-        选择手册、白盒代码或运维文档所在的文件夹。可分别管理多个目录，按文件名检索并引用。
+        选择手册、白盒代码或运维文档所在的文件夹。可分别管理多个目录，按文件名和
+        UTF-8 正文检索并引用。
       </p>
       <div
         v-for="(lib, i) of state.libraries"
@@ -165,10 +231,12 @@ async function load(e: Event) {
             @click="
               selected = selected === lib.id ? undefined : lib.id;
               search = '';
+              hits = [];
+              lookup();
             "
           >
             <Icon name="Folder" /><span>{{ lib.name }}</span>
-            <small>{{ lib.files.length }} 个文件</small
+            <small>#{{ lib.id }}</small
             ><Icon :name="selected === lib.id ? 'ChevronUp' : 'ChevronDown'" />
           </button>
           <label class="agent-check"
@@ -182,25 +250,24 @@ async function load(e: Event) {
           </button>
         </div>
         <div v-if="selected === lib.id" class="file-list">
-          <input
-            class="tool-field"
-            type="search"
-            v-model="search"
-            placeholder="按文件名称查找"
-            aria-label="查找文件"
-          />
-          <small v-if="!results.length">没有匹配的文件</small>
+          <small>{{ lib.path }}</small>
+          <form class="sheet-line" @submit.prevent="lookup()">
+            <input
+              class="tool-field"
+              v-model="search"
+              placeholder="文件名或正文"
+            /><button class="quiet">搜索</button>
+          </form>
           <button
-            v-for="f in results.slice(0, 80)"
-            :key="f.webkitRelativePath"
+            v-for="h of hits"
+            :key="h.file"
+            :title="h.match"
             :disabled="!canAttach || !lib.enabled"
-            @click="emit('attach', { name: f.name, file: f, source: lib.name })"
+            @click="lookup(h.file, h.line)"
           >
-            <span>{{ f.webkitRelativePath }}</span><small>引用</small>
+            <span>{{ h.file }}{{ h.line ? " · " + h.line : "" }}</span
+            ><small>引用</small>
           </button>
-          <small v-if="results.length > 80"
-            >仅展示前 80 个结果，请缩小搜索范围。</small
-          >
         </div>
       </div>
     </template>
@@ -208,6 +275,20 @@ async function load(e: Event) {
       <strong>操作习惯与设备信息</strong>
       <p class="sheet-note">记录需要重复使用的事实。请勿保存密码或密钥。</p>
       <form @submit.prevent="saveNote">
+        <label class="sheet-line"
+          >使用范围<select v-model="noteDevice" class="tool-field">
+            <option value="">全局</option>
+            <option
+              v-for="name of new Set(
+                [...devicesInScope, noteDevice].filter(Boolean),
+              )"
+              :key="name"
+              :value="name"
+            >
+              {{ name }}
+            </option>
+          </select></label
+        >
         <textarea
           v-model="draft"
           rows="3"
@@ -226,12 +307,18 @@ async function load(e: Event) {
       </form>
       <div class="sheet-line note-row" v-for="(n, i) in state.notes" :key="i">
         <label class="agent-check"
-          ><input type="checkbox" v-model="n.enabled" />{{ n.text }}</label
+          ><input type="checkbox" v-model="n.enabled" /><span
+            >{{ n.text }}<br /><small
+              >{{ n.device || "全局" }} · {{ n.source || "手动录入" }}
+              {{ n.updated }}</small
+            ></span
+          ></label
         >
         <button
           aria-label="编辑记忆"
           @click="
             editing = i;
+            noteDevice = n.device || '';
             draft = n.text;
           "
         >
@@ -248,13 +335,14 @@ async function load(e: Event) {
         </button>
       </div>
     </template>
-    <template v-else>
+    <template v-else-if="page === 2">
       <label class="python-path"
         >本机解释器<input
           v-model="state.interpreter"
           placeholder="指定 python.exe 或虚拟环境路径"
           :disabled="running"
-      /></label>
+        /><button class="quiet" @click="interpreter">检测</button></label
+      >
       <div class="sheet-line">
         <strong>脚本编辑器</strong>
         <input
@@ -279,7 +367,7 @@ async function load(e: Event) {
           :disabled="!editor.script.trim() || running"
           @click="
             editor.saved = editor.script;
-            hint = '已保存在当前窗口';
+            hint = '已保存草稿';
           "
         >
           保存草稿
@@ -307,6 +395,17 @@ async function load(e: Event) {
           模拟运行
         </button>
       </div>
+      <div class="sheet-line">
+        <button class="quiet" @click="saveScript">另存为 .py</button>
+        <button class="quiet" @click="example">按所选会话生成示例</button>
+        <button
+          class="primary"
+          :disabled="running || !editor.script.trim()"
+          @click="emit('python', editor.script)"
+        >
+          本机运行…
+        </button>
+      </div>
       <p role="status" class="sheet-note">
         <template v-if="running"
           ><progress max="100" :value="ticks" /> {{ ticks }} / 100 · CPU
@@ -317,8 +416,18 @@ async function load(e: Event) {
         }}</template>
       </p>
     </template>
+    <AgentExtensions
+      v-else
+      :key="page"
+      :skills="page === 3"
+      :state="state"
+      :can-attach="canAttach"
+      @skill="emit('skill', $event)"
+      @attach="emit('attach', $event)"
+    />
+    <small v-if="page === 0">{{ hint }}</small>
     <template #actions
-      ><small>交互预览 · 仅在当前窗口保留，不会上传资料</small
+      ><small>本机加密保存 · 任务启动前确认资料范围</small
       ><button @click="emit('close')">完成</button></template
     >
   </AgentSheet>
