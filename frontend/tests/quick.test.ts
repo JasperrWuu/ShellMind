@@ -133,7 +133,7 @@ it("migrates legacy slots without carrying old delay and confirmation options fo
     description: "",
   });
 });
-it("saves from the textarea with Enter, leaves Shift+Enter and IME alone, and deletes in one click", async () => {
+it("leaves Enter to the command editor and saves only through the save button", async () => {
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
@@ -141,18 +141,40 @@ it("saves from the textarea with Enter, leaves Shift+Enter and IME alone, and de
     props: { slot: -1 },
     attachTo: document.body,
   });
+  expect(w.find(".slots kbd").exists()).toBe(false);
   await w.findAll(".slots button")[9].trigger("click");
   const fields = w.findAll("input[type=text]");
+  const area = w.get("textarea");
+  const save = w.get<HTMLButtonElement>(".primary");
+  expect(w.find("[placeholder], [required]").exists()).toBe(false);
+  await area.setValue("one\ntwo");
+  await area.trigger("keydown", { key: "Enter" });
+  expect(save.element.disabled).toBe(true);
+  expect(w.find('[role="alert"]').exists()).toBe(false);
   await fields[0].setValue("巡检");
   await fields[1].setValue("检查链路");
   expect(w.find("input[type=checkbox]").exists()).toBe(false);
   expect(w.find("kbd").exists()).toBe(false);
-  const area = w.get("textarea");
-  await area.setValue("one\ntwo");
-  await area.trigger("keydown", { key: "Enter", shiftKey: true });
-  await area.trigger("keydown", { key: "Enter", isComposing: true });
+  expect(save.element.disabled).toBe(false);
+  for (const target of [w, ...fields, area]) {
+    await target.trigger("keydown", { key: "Enter" });
+  }
+  for (const options of [{}, { shiftKey: true }, { isComposing: true }]) {
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+      ...options,
+    });
+    expect(area.element.dispatchEvent(enter)).toBe(true);
+  }
   expect(prefs.commands[9]).toBeNull();
-  await area.trigger("keydown", { key: "Enter" });
+  expect(w.emitted("close")).toBeUndefined();
+  area.element.focus();
+  await area.trigger("keydown", { key: "Tab" });
+  await w.get(".cancel").trigger("keydown", { key: "Tab" });
+  expect(document.activeElement).toBe(save.element);
+  await save.trigger("click");
   expect(prefs.commands[9]).toEqual({
     name: "巡检",
     description: "检查链路",
@@ -176,6 +198,8 @@ it("keeps empty slots hidden and sends immediately on left click, right click ed
   prefs.commands[0] = cmd;
   await w.vm.$nextTick();
   const button = w.get(".commands button");
+  expect(button.text()).toBe(cmd.name);
+  expect(button.attributes("aria-keyshortcuts")).toBe("Alt+1");
   await button.trigger("click", { detail: 1 });
   expect(w.emitted("run")).toEqual([[0]]);
   await button.trigger("click", { detail: 2 });

@@ -8,8 +8,15 @@ const props = defineProps<{
   tab: Session;
   toast: string;
   sync: boolean;
+  batch?: boolean;
+  paused?: boolean;
 }>();
-const emit = defineEmits<{ edit: [slot: number]; run: [slot: number] }>();
+const emit = defineEmits<{
+  edit: [slot: number];
+  run: [slot: number];
+  resume: [];
+  stop: [];
+}>();
 const slots = computed(() =>
   prefs.commands.flatMap((c, i) => (c ? [{ ...c, i }] : [])),
 );
@@ -22,18 +29,7 @@ function edit(i: number) {
 }
 </script>
 <template>
-  <footer
-    class="statusbar"
-    @dblclick="edit(prefs.commands.indexOf(null))"
-    :title="
-      tab.label +
-      ' · ' +
-      endpoint +
-      ' · ' +
-      status +
-      (state.cols ? ' · UTF-8 · ' + state.cols + ' × ' + state.rows : '')
-    "
-  >
+  <footer class="statusbar" @dblclick="edit(prefs.commands.indexOf(null))">
     <b :class="{ online: state.status === '已连接' }" />
     <div class="status">{{ status }}</div>
     <span class="kind">{{ tab.profile.config.kind }}</span>
@@ -50,38 +46,32 @@ function edit(i: number) {
         <button
           v-for="c in slots"
           :key="c.i"
-          :title="
-            'Alt+' +
-            ((c.i + 1) % 10) +
-            ' · ' +
-            c.name +
-            '\n' +
-            (c.description || c.text) +
-            '\n右击编辑'
-          "
+          :aria-label="c.name"
+          :aria-keyshortcuts="'Alt+' + ((c.i + 1) % 10)"
           @click="$event.detail < 2 && emit('run', c.i)"
           @dblclick.stop
           @contextmenu.stop.prevent="edit(c.i)"
         >
-          <kbd>{{ (c.i + 1) % 10 }}</kbd>
           <div>{{ c.name }}</div>
         </button>
       </div>
       <div class="metrics" v-if="state.cols && state.rows">
         UTF-8 <span>{{ state.cols }} × {{ state.rows }}</span>
       </div>
-      <span
-        class="logging"
-        v-if="state.logPath"
-        :title="'正在记录 · ' + state.logPath"
-        aria-label="正在记录日志"
+      <span class="logging" v-if="state.logPath" aria-label="正在记录日志"
         ><Icon name="LogFile"
       /></span>
       <Icon v-if="sync" name="Broadcast" class="sync-icon" />
+      <div v-if="batch" class="manage batch" @dblclick.stop>
+        <button v-if="paused" @click="emit('resume')">继续发送</button>
+        <button aria-label="停止发送" @click="emit('stop')">
+          <Icon name="Square" />
+        </button>
+      </div>
       <button
+        v-else
         class="manage"
         aria-label="管理快捷命令"
-        title="管理快捷命令 · 双击状态栏新建"
         @click="edit(-1)"
         @dblclick.stop
       >
@@ -135,14 +125,6 @@ button div {
   overflow: hidden;
   max-width: 95px;
 }
-kbd {
-  font: 12px "Segoe UI";
-  background: var(--white);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  line-height: 15px;
-  min-width: 16px;
-}
 .metrics,
 .manage {
   margin-left: auto;
@@ -154,7 +136,11 @@ kbd {
 .sync-icon ~ .manage {
   margin-left: 0;
 }
-.sync-icon {
+.batch {
+  display: flex;
+}
+.sync-icon,
+.batch button {
   color: var(--warn);
 }
 @container (max-width:740px) {
@@ -166,13 +152,11 @@ kbd {
   }
 }
 @container (max-width:570px) {
-  .status,
-  .commands button div {
+  .status {
     display: none;
   }
   .commands button {
-    min-width: 21px;
-    padding: 0 2px;
+    padding: 0 4px;
   }
   footer.statusbar {
     gap: 6px;

@@ -124,7 +124,12 @@ async function submit() {
             : c.kind === "Terminal"
               ? "打开本地终端"
               : "新建 " + c.kind + " 连接"
-        }}<button type="button" title="关闭" :disabled="busy" @click="cancel">
+        }}<button
+          type="button"
+          aria-label="关闭"
+          :disabled="busy"
+          @click="cancel"
+        >
           <Icon name="X" />
         </button>
       </h2>
@@ -404,10 +409,6 @@ small,
   border-radius: 6px;
   font-size: 13px;
 }
-.primary:disabled {
-  background: var(--disabled);
-}
-
 label {
   position: relative;
   margin-block: 17px;

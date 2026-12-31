@@ -28,6 +28,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 let sessionId = 0;
 const stop = vi.fn().mockResolvedValue(undefined);
 const cover = vi.fn(),
+  input = vi.fn().mockResolvedValue(true),
+  prompt = vi.fn(() => ""),
   paste = vi.fn(),
   connect = vi.fn();
 vi.mock("../src/terminal", () => ({
@@ -49,6 +51,8 @@ vi.mock("../src/terminal", () => ({
     },
     selection: () => "",
     attempt: () => 1,
+    input,
+    prompt,
     paste,
     connect,
     stop,
@@ -177,7 +181,7 @@ it("dismisses an empty folder on blur or Enter without creating a record", async
     await flushPromises();
     const calls = vi.mocked(invoke).mock.calls.length;
     for (const name of ["", "   "]) {
-      await w.get('[title="新建文件夹"]').trigger("click");
+      await w.get('button[aria-label="新建文件夹"]').trigger("click");
       await flushPromises();
       const input = w.get<HTMLInputElement>(".foldername");
       expect(document.activeElement).toBe(input.element);
@@ -186,7 +190,7 @@ it("dismisses an empty folder on blur or Enter without creating a record", async
       await flushPromises();
       expect(w.find(".foldername").exists()).toBe(false);
     }
-    await w.get('[title="新建文件夹"]').trigger("click");
+    await w.get('button[aria-label="新建文件夹"]').trigger("click");
     await w.get(".library form").trigger("submit");
     expect(w.find(".foldername").exists()).toBe(false);
     expect(vi.mocked(invoke).mock.calls.slice(calls)).toEqual([]);
@@ -197,7 +201,7 @@ it("dismisses an empty folder on blur or Enter without creating a record", async
 it("preserves a typed folder on blur but discards it on Escape", async () => {
   const w = mount(App);
   await flushPromises();
-  const create = w.get('[title="新建文件夹"]');
+  const create = w.get('button[aria-label="新建文件夹"]');
   await create.trigger("click");
   await w.get(".foldername").setValue("实验室");
   await w.get(".foldername").trigger("blur");
@@ -216,7 +220,7 @@ it("shows new folders in their parent until explicitly opened", async () => {
     [1, "Servers"],
     [2, "Local"],
   ] as const) {
-    await w.get('[title="新建文件夹"]').trigger("click");
+    await w.get('button[aria-label="新建文件夹"]').trigger("click");
     await w.get(".foldername").setValue(name);
     folders.push([parent + 1, parent, name]);
     vi.mocked(invoke)
@@ -335,7 +339,8 @@ it("reserves shortcuts for a live desktop and allows deliberate local search", a
   await w.get(".search input").trigger("focusout");
   expect(cover).toHaveBeenLastCalledWith(false, null);
   cover.mockClear();
-  await w.get('nav [aria-label="新建连接"]').trigger("click");
+  expect(w.find('nav [aria-label="新建连接"]').exists()).toBe(false);
+  await w.get("nav .strip").trigger("contextmenu");
   await flushPromises();
   expect(cover).toHaveBeenLastCalledWith(false, w.get(".menu").element);
   expect(cover.mock.calls.every(([hidden]) => !hidden)).toBe(true);
@@ -348,7 +353,7 @@ it("reserves shortcuts for a live desktop and allows deliberate local search", a
   await flushPromises();
   expect(cover).toHaveBeenLastCalledWith(false, null);
   for (const protocol of ["Telnet", "SSH"]) {
-    await w.get('nav [aria-label="新建连接"]').trigger("click");
+    await w.get("nav .strip").trigger("contextmenu");
     await w
       .findAll(".menu button")
       .find((b) => b.text() === protocol)!
@@ -376,7 +381,7 @@ it("reserves shortcuts for a live desktop and allows deliberate local search", a
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
       "Beta Release 1.0",
     );
-    expect(w.get("article footer [role=status]").text()).toBe("复制成功");
+    expect(w.get("article footer [role=status]").text()).toBe("远程桌面");
     expect(w.find(".toast").exists()).toBe(false);
   } finally {
     vi.unstubAllGlobals();
@@ -534,7 +539,7 @@ it("keeps close actions scoped to the dialog, tab and window", async () => {
   const win = getCurrentWindow();
   expect(w.get(".quit svg path").attributes("d")).toBe("M18 6 6 18");
   await w.get("section button").trigger("click");
-  await w.get('.connect [title="关闭"]').trigger("click");
+  await w.get('.connect [aria-label="关闭"]').trigger("click");
   expect(w.find(".connect").exists()).toBe(false);
   await w.get("section button").trigger("click");
   await w.get("form").trigger("submit");
@@ -546,7 +551,7 @@ it("keeps close actions scoped to the dialog, tab and window", async () => {
   await w.get(".cancel").trigger("click");
   expect(win.destroy).not.toHaveBeenCalled();
   expect(stop).not.toHaveBeenCalled();
-  await w.get('[title^="关闭标签"]').trigger("click");
+  await w.get('.tab [aria-label="关闭 shell"]').trigger("click");
   expect(w.find("dialog[open]").exists()).toBe(false);
   await flushPromises();
   expect(stop).toHaveBeenCalledWith(true);
@@ -821,6 +826,64 @@ async function connectedTabs(count: number) {
   return w;
 }
 
+it("sends multiline commands silently and keeps pause controls in the status bar", async () => {
+  const w = await connectedTabs(1);
+  const original = prefs.commands[0];
+  try {
+    vi.useFakeTimers();
+    prefs.commands[0] = { name: "检查", description: "", text: "one\ntwo" };
+    await w.vm.$nextTick();
+    expect(w.find("[title], nav > button").exists()).toBe(false);
+    await w.get(".commands button").trigger("click");
+    expect(input).toHaveBeenLastCalledWith("one\r", expect.any(Function));
+    expect(w.find(".command-progress, .toast, dialog[open]").exists()).toBe(
+      false,
+    );
+    prompt.mockReturnValue("--More--");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(w.find(".command-progress, .toast").exists()).toBe(false);
+    const resume = w.get(".statusbar .batch button");
+    expect(resume.text()).toBe("继续发送");
+    prompt.mockReturnValue("");
+    await resume.trigger("click");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(input).toHaveBeenLastCalledWith("two\r", expect.any(Function));
+    expect(w.find(".batch, .toast").exists()).toBe(false);
+    await w.get(".commands button").trigger("click");
+    await w.get('[aria-label="停止发送"]').trigger("click");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(input).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+    prompt.mockReturnValue("");
+    prefs.commands[0] = original;
+    w.unmount();
+  }
+});
+
+it("copies silently and reports clipboard failures", async () => {
+  const w = await connectedTabs(0);
+  const writeText = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error());
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  try {
+    for (let i = 0; i < 2; i++) {
+      await w.get('[aria-label="查看产品版本"]').trigger("click");
+      await flushPromises();
+      await w.get(".confirmation .primary").trigger("click");
+      await flushPromises();
+      expect(writeText).toHaveBeenCalledTimes(i + 1);
+      if (i === 0) expect(w.find(".toast").exists()).toBe(false);
+      else expect(w.get(".toast").text()).toBe("剪贴板不可用");
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    w.unmount();
+  }
+});
+
 it("opens each form from the start page and retains the new connection shortcut", async () => {
   const w = await connectedTabs(0);
   try {
@@ -997,7 +1060,7 @@ it("keeps a tab available for retry when cleanup fails", async () => {
     await flushPromises();
     expect(w.get(".tab").exists()).toBe(true);
     expect(w.text()).toContain("stop failed");
-    await w.get('[title^="关闭标签"]').trigger("click");
+    await w.get('.tab [aria-label="关闭 shell"]').trigger("click");
     await flushPromises();
     expect(w.find(".tab").exists()).toBe(false);
   } finally {

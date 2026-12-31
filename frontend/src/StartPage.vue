@@ -63,7 +63,6 @@ button {
   gap: 12px;
   border-radius: 6px;
   font-size: 15px;
-  cursor: pointer;
 }
 button :deep(i) {
   color: var(--muted);

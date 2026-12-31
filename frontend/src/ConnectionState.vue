@@ -39,7 +39,6 @@ const timeout = computed(() => state.error.endsWith("连接超时"));
       <code>{{ state.challenge.fingerprint }}</code>
       <button
         aria-label="复制指纹"
-        title="复制指纹"
         @click="emit('copy', state.challenge.fingerprint)"
       >
         <Icon name="Copy" />

@@ -28,7 +28,7 @@ export function useInput(
   notify: (msg: string) => void,
 ) {
   const group = shallowRef<Member[]>(),
-    running = ref<{ name: string; index: number; count: number }>(),
+    running = ref<"single" | "batch">(),
     paused = ref(false);
   let generation = 0,
     wake: (() => void) | undefined;
@@ -91,10 +91,7 @@ export function useInput(
   }
   let pasting = false;
   function interruptBatch() {
-    if (running.value && !paused.value) {
-      stop();
-      notify("已停止后续命令");
-    }
+    if (running.value && !paused.value) stop();
   }
   function paste(t: Session, value: string) {
     if (t !== current.value) return;
@@ -162,13 +159,13 @@ export function useInput(
       source === current.value &&
       safe(members);
     const lines = c.text.replace(/\n$/, "").split("\n");
+    running.value = lines.length > 1 ? "batch" : "single";
     try {
       for (let i = 0; i < lines.length; i++) {
         if (!valid()) {
           if (token === generation) off("目标状态已变化，已停止发送");
           return;
         }
-        running.value = { name: c.name, index: i + 1, count: lines.length };
         if (i > 0 && members.some((m) => interactive(m.tab))) {
           paused.value = true;
           await new Promise<void>((resolve) => {

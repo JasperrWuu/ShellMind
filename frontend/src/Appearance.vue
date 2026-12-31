@@ -138,7 +138,7 @@ onMounted(async () => {
       <button
         v-if="keyboard"
         class="reset"
-        title="恢复默认快捷键"
+        aria-label="恢复默认快捷键"
         @click="keys?.reset()"
       >
         <Icon name="RotateCw" />恢复默认
@@ -146,7 +146,7 @@ onMounted(async () => {
       <button
         v-else
         class="reset"
-        title="恢复默认外观，保留自定义配色方案"
+        aria-label="恢复默认外观，保留自定义配色方案"
         @click="
           resetAppearance();
           pending = null;
@@ -195,7 +195,9 @@ onMounted(async () => {
               v-if="prefs.selected >= presets.length"
               class="remove"
               :class="{ confirming: pending === prefs.selected }"
-              :title="pending === prefs.selected ? '确认删除' : '删除当前方案'"
+              :aria-label="
+                pending === prefs.selected ? '确认删除' : '删除当前方案'
+              "
               @blur="pending = null"
               @keydown.esc.stop.prevent="pending = null"
               @click="remove"

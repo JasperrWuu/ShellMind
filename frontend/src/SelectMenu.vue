@@ -6,7 +6,7 @@ import Icon from "./Icon.vue";
 type Choice = {
   value: T;
   label: string;
-  title?: string;
+  description?: string;
   depth?: number;
   icon?: string;
 };
@@ -193,7 +193,7 @@ async function addItem() {
       :aria-label="label + '，' + (current?.label ?? '')"
       :disabled="disabled"
       :class="{ inline }"
-      :title="current?.title ?? current?.label"
+      :aria-description="current?.description"
       :aria-expanded="open"
       aria-haspopup="listbox"
       @click="open ? close() : show()"
@@ -230,7 +230,7 @@ async function addItem() {
             :aria-selected="selected === item.value"
             :tabindex="selected === item.value ? 0 : -1"
             :style="{ marginLeft: Math.min(96, (item.depth ?? 0) * 16) + 'px' }"
-            :title="item.title ?? item.label"
+            :aria-description="item.description"
             :data-value="item.value"
             @click="
               selected = item.value;
@@ -269,7 +269,7 @@ async function addItem() {
         </button>
       </template>
       <div v-else-if="create" class="create">
-        <span :title="current?.title">{{
+        <span>{{
           create.copy
             ? "复制「" + current?.label + "」的配色"
             : "在「" + current?.label + "」中新建" + create.noun

@@ -12,7 +12,6 @@ function accept(event: Event) {
     <input
       type="color"
       :aria-label="colorNames[field]"
-      :title="colorNames[field]"
       :value="scheme[field]"
       @input="updateColor(field, ($event.target as HTMLInputElement).value)"
     />

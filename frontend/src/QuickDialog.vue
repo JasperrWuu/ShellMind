@@ -3,7 +3,7 @@ import { onMounted, ref, nextTick } from "vue";
 import Icon from "./Icon.vue";
 import { prefs, storageError } from "./appearance";
 import { validCommand, type Quick } from "./keys";
-import { cardKeys, openCard } from "./cardKeys";
+import { cardKeys, menuKeys, openCard } from "./cardKeys";
 const props = defineProps<{ slot: number }>();
 const emit = defineEmits<{ close: [] }>();
 const modal = ref<HTMLDialogElement>(),
@@ -46,7 +46,7 @@ onMounted(() => {
     :class="{ overview: index < 0 }"
     aria-labelledby="quick-heading"
     @cancel.prevent="back"
-    @keydown="cardKeys"
+    @keydown.tab="cardKeys"
   >
     <h2 id="quick-heading">
       <Icon name="Keyboard" />{{ index < 0 ? "快捷命令" : "编辑快捷命令"
@@ -59,11 +59,10 @@ onMounted(() => {
         <button
           v-for="(c, i) in prefs.commands"
           :key="i"
+          :aria-label="(c?.name ?? '未配置') + '，Alt+' + ((i + 1) % 10)"
           @click="edit(i)"
-          :title="c?.description || c?.text"
         >
-          <kbd>Alt + {{ (i + 1) % 10 }}</kbd
-          ><span :class="{ quiet: !c }">{{ c?.name ?? "未配置" }}</span>
+          <span :class="{ quiet: !c }">{{ c?.name ?? "未配置" }}</span>
           <small>{{ c?.description || c?.text.split("\n")[0] }}</small><Icon
             :name="c ? 'Pencil' : 'Plus'"
           />
@@ -77,29 +76,23 @@ onMounted(() => {
         />在状态栏显示已配置的命令</label
       >
     </template>
-    <form v-else @submit.prevent="save">
+    <div v-else @keydown.tab="menuKeys">
       <label
         >命令名称<input
           type="text"
           v-model="draft.name"
           maxlength="32"
-          placeholder="查看接口"
-          required
+          aria-required="true"
       /></label>
       <label
-        >命令描述<input
-          type="text"
-          v-model="draft.description"
-          maxlength="120"
-          placeholder="可选，简要说明用途"
+        >命令描述<input type="text" v-model="draft.description" maxlength="120"
       /></label>
       <label
         >命令内容<textarea
           v-model="draft.text"
           maxlength="8192"
           spellcheck="false"
-          placeholder="每行一条命令，Shift + Enter 换行"
-          required
+          aria-required="true"
         ></textarea>
       </label>
       <p
@@ -118,9 +111,11 @@ onMounted(() => {
           <Icon name="Trash2" />删除
         </button>
         <button type="button" class="cancel" @click="back">取消</button>
-        <button class="primary" :disabled="!validCommand(draft)">保存</button>
+        <button class="primary" :disabled="!validCommand(draft)" @click="save">
+          保存
+        </button>
       </div>
-    </form>
+    </div>
     <p role="alert" v-if="storageError">{{ storageError }}</p>
   </dialog>
 </template>
@@ -172,14 +167,6 @@ input[type="checkbox"] {
   accent-color: var(--accent);
   margin: 0 8px 0 0;
 }
-kbd {
-  font: 12px "Segoe UI";
-  border-radius: 4px;
-  background: var(--side);
-  padding: 3px 7px;
-  color: var(--muted);
-  text-align: center;
-}
 .quiet,
 small,
 .slots i {
@@ -203,7 +190,7 @@ small,
 }
 .slots button {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) minmax(0, 1.55fr) 18px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) 18px;
   gap: 20px;
   width: 100%;
   height: 39px;

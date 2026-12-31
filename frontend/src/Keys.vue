@@ -161,7 +161,7 @@ defineExpose({
             >{{ a.name
             }}<small
               v-if="prefs.bindings[a.id] !== a.key"
-              title="已修改"
+              aria-label="已修改"
             ></small
           ></span>
           <template v-if="editing?.id === a.id && !draft"
@@ -182,21 +182,19 @@ defineExpose({
         </button>
         <div class="ops" v-if="editing?.id === a.id">
           <button
-            title="确认"
             aria-label="确认"
             :disabled="!!error || !draft || !!other.length"
             @click="apply()"
           >
             <Icon name="Check" />
           </button>
-          <button title="取消" aria-label="取消" @click="cancel">
+          <button aria-label="取消" @click="cancel">
             <Icon name="X" />
           </button>
         </div>
         <div v-else class="ops">
           <button
             v-if="prefs.bindings[a.id]"
-            title="清除绑定"
             :aria-label="'清除绑定，' + a.name"
             @click="
               cancel();
@@ -207,7 +205,6 @@ defineExpose({
           </button>
           <button
             v-if="prefs.bindings[a.id] !== a.key"
-            title="恢复默认"
             :aria-label="'恢复默认，' + a.name"
             @click="reset(a)"
           >

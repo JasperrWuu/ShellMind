@@ -305,7 +305,9 @@ async function terminalAction(
   const attempt = t.attempt(),
     targets = recipients();
   try {
-    const value = await invoke<string>(localIp ? "usg0_ipv4" : "clipboard_text");
+    const value = await invoke<string>(
+      localIp ? "usg0_ipv4" : "clipboard_text",
+    );
     if (
       current.value !== t ||
       attempt !== t.attempt() ||
@@ -336,7 +338,6 @@ async function copy(c: Profile["config"]) {
 async function navigatorCopy(value: string) {
   try {
     await navigator.clipboard.writeText(value);
-    notify("复制成功");
   } catch {
     notify("剪贴板不可用");
   }
@@ -364,7 +365,6 @@ const side = ref(true),
   search = ref(""),
   error = ref("");
 const dialog = ref<HTMLDialogElement>(),
-  newTab = ref<HTMLButtonElement>(),
   results = ref<HTMLElement>(),
   popupMenu = ref<HTMLElement>(),
   mode = ref(""),
@@ -440,8 +440,6 @@ const searching = ref(false),
   termQuery = ref(""),
   noMatch = ref(false);
 const bindings = computed(() => prefs.bindings);
-const hint = (title: string, id: string) =>
-  title + (bindings.value[id] ? " · " + display(bindings.value[id]) : "");
 const hasQuick = computed(() => editingSlot.value !== undefined);
 function editSlot(t: Session, slot: number) {
   if (current.value !== t) select(t);
@@ -745,8 +743,7 @@ function select(t?: Session) {
   );
 }
 function popup(e?: MouseEvent, t?: Session) {
-  const target =
-    (e?.currentTarget as HTMLElement | null) ?? newTab.value ?? strip.value;
+  const target = (e?.currentTarget as HTMLElement | null) ?? strip.value;
   if (!target) return;
   chosen.value = t;
   const anchor = target.getBoundingClientRect();
@@ -1059,7 +1056,6 @@ function shortcut(e: KeyboardEvent) {
         <Icon name="Search" /><input
           v-model="search"
           aria-label="搜索已保存的会话"
-          :title="hint('搜索已保存的会话', 'find')"
           @focus="menu = 'find'"
           @click="menu = 'find'"
           @input="menu = 'find'"
@@ -1076,7 +1072,7 @@ function shortcut(e: KeyboardEvent) {
             :row-key="profileKey"
             v-slot="{ item: t }"
           >
-            <button :title="describeProfile(t)" @click="launch(t)">
+            <button @click="launch(t)">
               <Icon :name="protocolIcon[t.config.kind]" />
               <span>{{ t.name }}</span>
               <small v-if="t.name !== address(t.config)">{{
@@ -1090,17 +1086,17 @@ function shortcut(e: KeyboardEvent) {
       <button
         class="toggle"
         :class="{ collapsed: !side }"
-        :title="hint('切换连接栏', 'side')"
+        aria-label="切换连接栏"
         :aria-expanded="side"
         @click="side = !side"
       >
         <Icon name="PanelLeftClose" />
       </button>
-      <button title="最小化" @click="win.minimize()">
+      <button aria-label="最小化" @click="win.minimize()">
         <Icon name="Minus" /></button
-      ><button title="最大化或还原" @click="win.toggleMaximize()">
+      ><button aria-label="最大化或还原" @click="win.toggleMaximize()">
         <Icon name="Square" /></button
-      ><button class="quit" title="关闭窗口" @click="requestExit()">
+      ><button class="quit" aria-label="关闭窗口" @click="requestExit()">
         <Icon name="X" />
       </button>
     </header>
@@ -1116,14 +1112,13 @@ function shortcut(e: KeyboardEvent) {
             :key="name"
             :class="{ active: form?.config.kind === name }"
             @click="connect(name)"
-            :title="hint(name, name)"
           >
             <Icon :name="icon" />{{ name }}
           </button>
         </section>
         <div class="sessions">
           Sessions
-          <button title="新建文件夹" @click="beginFolder()">
+          <button aria-label="新建文件夹" @click="beginFolder()">
             <Icon name="FolderPlus" />
           </button>
         </div>
@@ -1154,7 +1149,7 @@ function shortcut(e: KeyboardEvent) {
             <button
               v-if="f"
               class="folder"
-              :title="path"
+              :aria-label="path"
               :style="{
                 paddingLeft: 8 + Math.min(depth * 16, width / 3) + 'px',
               }"
@@ -1176,7 +1171,7 @@ function shortcut(e: KeyboardEvent) {
               :style="{
                 paddingLeft: 21 + Math.min(depth * 16, width / 3) + 'px',
               }"
-              :title="describeProfile(p)"
+              :aria-label="describeProfile(p)"
               @dblclick="launch(p)"
               @keydown="libraryKey($event, { profile: p, depth })"
               @contextmenu.prevent="profileMenu($event, p)"
@@ -1193,14 +1188,9 @@ function shortcut(e: KeyboardEvent) {
             @update:model-value="filterFolder"
             @manage="showInfo('repository')"
           />
-          <button
-            title="关于 ShellMind"
-            aria-label="查看产品版本"
-            @click="showInfo('about')"
-          >
+          <button aria-label="查看产品版本" @click="showInfo('about')">
             <Icon name="CircleHelp" /></button
           ><button
-            :title="hint('设置', 'settings')"
             aria-label="设置"
             :aria-keyshortcuts="
               bindings.settings?.replace('Ctrl+', 'Control+') || undefined
@@ -1244,14 +1234,13 @@ function shortcut(e: KeyboardEvent) {
                 @pointerdown="dragTab($event, t)"
                 @click="activate(t)"
                 @dblclick="zoom(t)"
-                :title="t.label + ' · ' + t.state.status"
+                :aria-label="t.label + ' · ' + t.state.status"
               >
                 <b :class="{ online: t.state.status === '已连接' }" />{{
                   t.label
                 }}
               </button>
               <button
-                :title="hint('关闭标签', 'close')"
                 :aria-label="`关闭 ${t.label}`"
                 @click.stop="closeTabs([t])"
               >
@@ -1268,14 +1257,6 @@ function shortcut(e: KeyboardEvent) {
               v-if="split && !zoomed"
               class="nav-tool"
               :aria-pressed="synced"
-              :title="
-                hint(
-                  synced
-                    ? '关闭同步输入 · ' + visible.length + ' 个会话'
-                    : '开启同步输入',
-                  'sync',
-                )
-              "
               aria-label="同步输入"
               @click="toggleBroadcast"
             >
@@ -1284,14 +1265,13 @@ function shortcut(e: KeyboardEvent) {
             <button
               v-if="zoomed && split"
               class="nav-tool"
-              title="还原分区"
+              aria-label="还原分区"
               @click="zoom(current)"
             >
               <Icon name="Expand" />
             </button>
             <button
               class="nav-tool"
-              :title="hint(split ? '退出分区' : '平铺会话', 'tile')"
               :aria-pressed="split"
               :aria-label="split ? '退出分区' : '平铺会话'"
               @click="arrange()"
@@ -1299,16 +1279,6 @@ function shortcut(e: KeyboardEvent) {
               <Icon name="Panes" />
             </button>
           </template>
-          <button
-            class="new-tab"
-            ref="newTab"
-            v-if="current"
-            aria-label="新建连接"
-            :title="hint('新建连接', 'new')"
-            @click="popup($event)"
-          >
-            <Icon name="Plus" />
-          </button>
         </nav>
         <StartPage
           v-if="!current"
@@ -1317,17 +1287,6 @@ function shortcut(e: KeyboardEvent) {
         />
 
         <div class="stage" v-show="current" ref="stage">
-          <div
-            v-if="running && (running.count > 1 || paused)"
-            class="command-progress"
-            role="status"
-          >
-            {{ running.name }} · {{ running.index }} / {{ running.count }}
-            <template v-if="paused"
-              >等待交互 <button @click="resume">继续发送</button></template
-            >
-            <button @click="stopCommand">停止发送</button>
-          </div>
           <div
             v-for="t in tabs"
             :key="t.id"
@@ -1368,13 +1327,13 @@ function shortcut(e: KeyboardEvent) {
                   @input="noMatch = false"
                 />
                 <small v-if="noMatch">未找到</small>
-                <button title="上一个" @click="findTerm(true)">
+                <button aria-label="上一个" @click="findTerm(true)">
                   <Icon name="ChevronUp" />
                 </button>
-                <button title="下一个" @click="findTerm()">
+                <button aria-label="下一个" @click="findTerm()">
                   <Icon name="ChevronDown" />
                 </button>
-                <button title="关闭查找" @click="closeSearch">
+                <button aria-label="关闭查找" @click="closeSearch">
                   <Icon name="X" />
                 </button>
               </div>
@@ -1383,6 +1342,10 @@ function shortcut(e: KeyboardEvent) {
               :tab="t"
               :toast="toast"
               :sync="synced"
+              :batch="t === current && running === 'batch'"
+              :paused="t === current && paused"
+              @resume="resume"
+              @stop="stopCommand"
               @edit="editSlot(t, $event)"
               @run="clickCommand(t, $event)"
             />
@@ -1393,7 +1356,6 @@ function shortcut(e: KeyboardEvent) {
             class="separator"
             :class="d.parent.axis"
             :style="dividerStyle(d)"
-            title="拖动调整分区，双击均分"
             @pointerdown.prevent="resize($event, d)"
             @dblclick="equalize(d)"
           />
@@ -1645,7 +1607,6 @@ function shortcut(e: KeyboardEvent) {
             class="open-repository"
             :disabled="busy || !details"
             @click="openRepository"
-            title="在文件资源管理器中打开仓库"
           >
             <Icon name="FolderOpen" />打开文件夹
           </button>

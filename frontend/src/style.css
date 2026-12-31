@@ -49,6 +49,11 @@ button {
   border-radius: 5px;
   transition: background 0.14s;
 }
+button:enabled,
+input[type="checkbox"]:enabled,
+label:has(> input[type="checkbox"]:enabled) {
+  cursor: pointer;
+}
 button:hover:enabled {
   background: var(--hover);
 }
@@ -63,6 +68,7 @@ dialog:focus,
   outline: none;
 }
 button:disabled {
+  cursor: not-allowed;
   color: var(--disabledInk);
 }
 header,
@@ -230,9 +236,6 @@ nav,
   scrollbar-width: none;
   flex: 1;
 }
-nav > button {
-  width: 48px;
-}
 .tab {
   position: relative;
   width: 136px;
@@ -317,19 +320,24 @@ em {
   font-style: normal;
 }
 button.primary {
+  --action-bg: var(--accent);
   height: 34px;
   border: 0;
   color: var(--white);
-  background: var(--accent);
+  background: var(--action-bg);
   padding: 0 18px;
   border-radius: 6px;
   font-weight: 500;
 }
 button.primary:hover:enabled {
-  background: #963b1f;
+  background: color-mix(in srgb, var(--action-bg), var(--ink) 32%);
 }
 button.primary:active:enabled {
-  background: var(--pressed);
+  background: color-mix(in srgb, var(--action-bg), var(--ink) 48%);
+}
+button.primary:disabled {
+  background: var(--disabled);
+  color: var(--disabledInk);
 }
 .menu,
 dialog {
@@ -449,11 +457,8 @@ label input:focus,
 .dark .toast {
   border-color: var(--line);
 }
-.dark button.primary {
+.dark button.primary:enabled {
   color: #251e1a;
-}
-.dark button.primary:hover:enabled {
-  background: #ffb090;
 }
 .dark .toggle::after {
   background: var(--border);
@@ -678,10 +683,7 @@ dialog {
   color: var(--red);
 }
 .danger button.primary {
-  background-color: var(--red);
-}
-.danger button.primary:hover:enabled {
-  background-color: color-mix(in srgb, var(--red), var(--ink) 18%);
+  --action-bg: var(--red);
 }
 .context kbd {
   margin-left: auto;
@@ -932,35 +934,6 @@ nav .nav-tool {
 .dark .nav-tool[aria-pressed="true"] {
   color: var(--session-focus);
   background: var(--session-tint);
-}
-.command-progress {
-  position: absolute;
-  bottom: 36px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: 95%;
-  z-index: 3;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--warn);
-  background: var(--warnBg);
-  padding: 3px 10px;
-  gap: 9px;
-  font-size: 13px;
-  flex-wrap: wrap;
-}
-.command-progress button {
-  font-weight: 500;
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  height: 24px;
-}
-.command-progress button:hover:enabled {
-  background: color-mix(in srgb, var(--warn) 9%, transparent);
 }
 .term-find {
   position: absolute;

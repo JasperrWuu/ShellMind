@@ -16,7 +16,7 @@ const options = computed(() =>
       value,
       label: props.sidebar && value === 1 ? "全部会话" : name,
       depth: row.depth,
-      title: row.path,
+      description: row.path,
       icon: "Folder",
     };
   }),
