@@ -5,6 +5,14 @@ import type { Config } from "./connections";
 // Menus cut into the live native surface. Dialogs use an in-memory frame
 // underneath the browser's normal backdrop, shadows and antialiased corners.
 type Overlay = HTMLElement | "modal" | null;
+type FocusResult = { state: number; focused: boolean };
+type FocusRequest = {
+  events: AbortController;
+  expires: number;
+  ready: boolean;
+  retry?: number;
+};
+const retryDelay = 80;
 
 export function desktop(host: HTMLElement, id: number) {
   let target: [number, number] | undefined;
@@ -12,8 +20,8 @@ export function desktop(host: HTMLElement, id: number) {
   let observer: ResizeObserver | undefined;
   let preview: HTMLCanvasElement | undefined;
   let painted = false,
-    wantFocus = false,
     revision = 0;
+  let focusRequest: FocusRequest | undefined;
   let cancelPaint: (() => void) | undefined;
   let covered = false,
     timer = 0;
@@ -94,17 +102,57 @@ export function desktop(host: HTMLElement, id: number) {
     revision++;
     cancelPaint?.();
     painted = false;
-    wantFocus = false;
+    cancelFocus();
     observer?.disconnect();
     overlay = null;
   }
   function update() {
     refresh?.();
   }
+  function cancelFocus() {
+    if (!focusRequest) return;
+    focusRequest.events.abort();
+    clearTimeout(focusRequest.retry);
+    focusRequest = undefined;
+  }
   function focus() {
-    if (!target || covered || overlay) return;
-    wantFocus = true;
+    cancelFocus();
+    if (!target || covered || overlay || document.hidden) return;
+    // WebView2 also blurs when the native control takes focus. Cancel only
+    // pending work, never move focus back or release the control on blur.
+    const events = new AbortController();
+    focusRequest = { events, expires: performance.now() + 300, ready: true };
+    const { signal } = events;
+    window.addEventListener("blur", cancelFocus, { signal });
+    for (const event of [
+      "focusin",
+      "pointerdown",
+      "keydown",
+      "visibilitychange",
+    ])
+      window.addEventListener(event, cancelFocus, { capture: true, signal });
     update();
+  }
+  function checkFocus(
+    request: FocusRequest,
+    result: number | ArrayBuffer | FocusResult,
+  ) {
+    if (request !== focusRequest) return;
+    // A connected control may still be activating its input window. Allow
+    // one retry, only on a confirmed miss and while the same intent is live.
+    if (
+      typeof result === "object" &&
+      "focused" in result &&
+      result.state === 1 &&
+      !result.focused &&
+      request.retry === undefined &&
+      performance.now() + retryDelay < request.expires
+    ) {
+      request.retry = window.setTimeout(() => {
+        request.ready = true;
+        update();
+      }, retryDelay);
+    } else cancelFocus();
   }
   async function close() {
     const old = target;
@@ -123,6 +171,7 @@ export function desktop(host: HTMLElement, id: number) {
     saved?: { id: number; version: number },
   ) {
     const dest: [number, number] = [id, attempt];
+    cancelFocus();
 
     const b = hostBounds(),
       initial = placement(b);
@@ -157,19 +206,30 @@ export function desktop(host: HTMLElement, id: number) {
       const view = placement();
       const key = JSON.stringify(view);
       const version = revision;
-      const focusNow = wantFocus && !covered && !overlay;
+      if (
+        focusRequest &&
+        (!view.rect[2] ||
+          !view.rect[3] ||
+          performance.now() >= focusRequest.expires)
+      )
+        cancelFocus();
+      const focusNow = focusRequest?.ready ? focusRequest : undefined;
       if (!poll && last === key && !focusNow) return;
-      wantFocus = false;
+      if (focusNow) focusNow.ready = false;
       last = key;
       clearTimeout(timer);
       checking = true;
       try {
-        const result = await invoke<number | ArrayBuffer>("rdp_view", {
-          target: dest,
-          ...view,
-          ...(focusNow ? { focus: true } : {}),
-        });
+        const result = await invoke<number | ArrayBuffer | FocusResult>(
+          "rdp_view",
+          {
+            target: dest,
+            ...view,
+            ...(focusNow ? { focus: true } : {}),
+          },
+        );
         if (target !== dest) return;
+        if (focusNow) checkFocus(focusNow, result);
         // A hide may finish after the user dismisses the dialog. Retain the
         // canvas until the matching live placement has actually completed.
         if (version === revision && overlay !== "modal" && !view.modal)
@@ -192,7 +252,9 @@ export function desktop(host: HTMLElement, id: number) {
         const value =
           typeof result === "number"
             ? result
-            : new DataView(result).getInt32(0, true);
+            : result instanceof ArrayBuffer
+              ? new DataView(result).getInt32(0, true)
+              : result.state;
         if (value === 1) {
           if (!online) status(value);
           online = true;
@@ -237,7 +299,7 @@ export function desktop(host: HTMLElement, id: number) {
     cover(value: boolean, menu: Overlay = null) {
       covered = value;
       if (covered) {
-        wantFocus = false;
+        cancelFocus();
         clearPreview();
       }
       const next = covered ? null : menu;

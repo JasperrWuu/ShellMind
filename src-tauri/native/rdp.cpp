@@ -7,6 +7,8 @@
 #include <memory>
 #include <array>
 #include <oleauto.h>
+#include <commctrl.h>
+#include "rdp_keys.h"
 using Microsoft::WRL::ComPtr;
 
 // MS-RDPEDISP requires an even desktop width. Keep SmartSizing active
@@ -37,40 +39,6 @@ struct DisplaySize {
     }
 };
 
-// Focus can move between Win-down and Win-up. Reconcile each side separately
-// on handoff. A key still physically held on entry must finish its real chord.
-struct WindowsKeys {
-    static constexpr unsigned left = 1, right = 2, both = left|right;
-    bool owned = false;
-    bool retried = false;
-    unsigned pending = 0;
-
-    unsigned transition(bool next, unsigned held, bool restore = false) {
-        unsigned release = 0;
-        if (next) {
-            if (!owned || restore) {
-                pending = both;
-                retried = false;
-            }
-            release = pending & ~held;
-            pending = held;
-        } else {
-            if (owned) release = both;
-            pending = 0;
-        }
-        owned = next;
-        return release;
-    }
-};
-
-// SendKeys uses WM_KEYUP lParams: extended scan code, previous state,
-// transition bit and one repeat. Never synthesize input on the local PC.
-static constexpr LONG windowsKeyUp(unsigned scan) {
-    return static_cast<LONG>(0xC1000001u | (scan << 16));
-}
-static_assert(windowsKeyUp(0x5b) == static_cast<LONG>(0xC15B0001u));
-static_assert(windowsKeyUp(0x5c) == static_cast<LONG>(0xC15C0001u));
-
 // Only called from the owning Win32 UI thread. Never expose COM to the webview.
 struct Desktop {
     HWND hwnd = nullptr;
@@ -80,30 +48,112 @@ struct Desktop {
     ComPtr<IUnknown> host;
     ComPtr<rdp::IMsRdpClient10> client;
     ComPtr<rdp::IMsRdpClientNonScriptable> keyboard;
-    WindowsKeys keys;
     bool ole = false;
-    void syncWindowsKeys(bool active, bool restore = false) {
-        if (!keyboard || (active==keys.owned && !restore && !keys.pending)) return;
-        unsigned held = 0;
-        if (active) {
-            if (GetAsyncKeyState(VK_LWIN) & 0x8000) held |= WindowsKeys::left;
-            if (GetAsyncKeyState(VK_RWIN) & 0x8000) held |= WindowsKeys::right;
+    HWND input = nullptr;
+    HWINEVENTHOOK focusEvents = nullptr;
+    inline static thread_local Desktop* visible = nullptr;
+    bool fallback = false, blocked = false;
+    std::shared_ptr<shortcuts::Capture> capture;
+    shortcuts::Delivery delivered;
+
+    bool ownsInput() const {
+        HWND root = GetAncestor(hwnd,GA_ROOT);
+        return !blocked && input && GetFocus()==input && IsChild(hwnd,input) && IsWindowVisible(input) &&
+               IsWindowEnabled(input) && root && root==GetForegroundWindow() &&
+               !IsIconic(root) && cutout==std::array<int,5>{};
+    }
+    void stopKeys() {
+        if (capture) {
+            capture->cancel();
+            capture.reset();
         }
-        const unsigned mask = keys.transition(active,held,restore);
-        if (!mask) return;
-        VARIANT_BOOL up[2] = {VARIANT_TRUE,VARIANT_TRUE};
-        LONG data[2]{};
-        LONG count = 0;
-        if (mask & WindowsKeys::left) data[count++] = windowsKeyUp(0x5b);
-        if (mask & WindowsKeys::right) data[count++] = windowsKeyUp(0x5c);
-        // A reconnect can report Connected before the input channel is ready.
-        if (FAILED(keyboard->SendKeys(count,up,data)) && active && !keys.retried) {
-            keys.pending |= mask;
-            keys.retried = true;
+        delivered.release(keyboard.Get());
+    }
+    void updateKeys() {
+        if (!ownsInput()) {
+            stopKeys();
+            fallback = false;
+            return;
+        }
+        if (capture) {
+            if (capture->live()) return;
+            fallback = capture->unavailable.load();
+            capture.reset();
+        }
+        if (delivered.release(keyboard.Get()) && !fallback) {
+            capture = shortcuts::Capture::start(input,hwnd);
+            fallback = !capture;
+        }
+    }
+    void dispatchKeys() {
+        const auto owner = capture;
+        if (!owner || delivered.sending) return;
+        if (!owner->live()) {
+            fallback = owner->unavailable.load();
+            stopKeys();
+            return;
+        }
+        shortcuts::Stroke key{};
+        while (owner==capture && owner->pop(key)) {
+            if (!owner->live() || !ownsInput()) {
+                stopKeys();
+                return;
+            }
+            if (!delivered.send(keyboard.Get(),key)) {
+                fallback = true;
+                stopKeys();
+                return;
+            }
+            if (owner!=capture) delivered.release(keyboard.Get());
+        }
+    }
+    // mstscax runs IHWindowClass on its own thread. Never subclass that HWND
+    // or call COM from it. WinEvent callbacks run on the registering UI thread.
+    static void CALLBACK onFocus(HWINEVENTHOOK hook,DWORD,HWND,LONG,LONG,DWORD,DWORD) {
+        if (visible && visible->focusEvents==hook) visible->updateKeys();
+    }
+    static LRESULT CALLBACK hostProc(HWND window,UINT msg,WPARAM w,LPARAM l,
+                                      UINT_PTR id,DWORD_PTR ref) {
+        auto d = reinterpret_cast<Desktop*>(ref);
+        if (msg==shortcuts::Capture::ready && window==d->hwnd) {
+            d->dispatchKeys();
+            return 0;
+        }
+        if (msg==WM_ACTIVATE && LOWORD(w)==WA_INACTIVE) {
+            d->stopKeys();
+            d->fallback = false;
+        }
+        if (msg==WM_NCDESTROY) {
+            d->stopKeys();
+            RemoveWindowSubclass(window,hostProc,id);
+        }
+        return DefSubclassProc(window,msg,w,l);
+    }
+    void watchInput(HWND next) {
+        if (input==next) return;
+        const auto id = reinterpret_cast<UINT_PTR>(this);
+        HWND root = GetAncestor(hwnd,GA_ROOT);
+        if (input) {
+            if (focusEvents) UnhookWinEvent(focusEvents);
+            focusEvents = nullptr;
+            RemoveWindowSubclass(hwnd,hostProc,id);
+            RemoveWindowSubclass(root,hostProc,id);
+            if (visible==this) visible = nullptr;
+        }
+        input = nullptr;
+        stopKeys();
+        fallback = false;
+        if (next && SetWindowSubclass(hwnd,hostProc,id,id)) {
+            if (visible && visible!=this) visible->watchInput(nullptr);
+            visible = this;
+            input = next;
+            SetWindowSubclass(root,hostProc,id,id);
+            focusEvents = SetWinEventHook(EVENT_OBJECT_FOCUS,EVENT_OBJECT_FOCUS,nullptr,
+                onFocus,GetCurrentProcessId(),0,WINEVENT_OUTOFCONTEXT);
         }
     }
     ~Desktop() {
-        syncWindowsKeys(false);
+        watchInput(nullptr);
         keyboard.Reset();
         if (client) client->Disconnect();
         if (hwnd && IsWindow(hwnd)) DestroyWindow(hwnd);
@@ -164,8 +214,7 @@ static HRESULT configure(Desktop* d,const wchar_t* server,int port,const wchar_t
     CHECK(d->client->get_SecuredSettings2(&secured));
     if (!secured) return E_NOINTERFACE;
     CHECK(secured->put_KeyboardHookMode(1));
-    // Route accelerators and Windows-key combinations through mstscax while
-    // its own input window is focused. Never hook the PC's keyboard ourselves.
+    // Leave non-Win accelerators and the fallback path with mstscax.
     CHECK(settings->put_AcceleratorPassthrough(1));
     CHECK(settings->put_EnableWindowsKey(1));
     CHECK(settings->put_allowBackgroundInput(0));
@@ -220,33 +269,55 @@ static HRESULT clipMenu(Desktop* d,int w,int h,const int* clip) {
 }
 
 static void releaseInput(Desktop* d) {
-    d->syncWindowsKeys(false);
+    d->blocked = true;
+    d->watchInput(nullptr);
     HWND host = d->hwnd;
     HWND focus = GetFocus();
     if (focus && (focus==host || IsChild(host,focus)))
         SetFocus(GetAncestor(host,GA_ROOT));
 }
 
-static void focusSurface(Desktop* d) {
+// Prefer mstscax's keyboard target over its scrollbars and display containers.
+// Older versions may expose a different window hierarchy.
+static HWND inputSurface(HWND host) {
+    HWND input = nullptr;
+    EnumChildWindows(host,[](HWND child,LPARAM value)->BOOL {
+        WCHAR name[64]{};
+        if (GetClassNameW(child,name,64) && !lstrcmpiW(name,L"IHWindowClass") &&
+            IsWindowVisible(child) && IsWindowEnabled(child)) {
+            *reinterpret_cast<HWND*>(value) = child;
+            return FALSE;
+        }
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&input));
+    return input;
+}
+
+static void focusSurface(Desktop* d,HWND preferred = nullptr) {
     HWND host = d->hwnd;
-    HWND surface = GetWindow(host,GW_CHILD);
+    HWND surface = preferred ? preferred : GetWindow(host,GW_CHILD);
     if (!surface || !IsWindowVisible(surface) || !IsWindowEnabled(surface) ||
-        d->cutout != std::array<int,5>{} || IsChild(host,GetFocus())) return;
+        d->cutout != std::array<int,5>{} ||
+        (preferred ? GetFocus()==preferred : IsChild(host,GetFocus()))) return;
     SetFocus(surface);
 }
 
-extern "C" int sm_state(Desktop* d, bool focus) {
+extern "C" int sm_state(Desktop* d, bool focus, bool* focused) {
+    *focused = false;
     short status = 0;
-    if (FAILED(d->client->get_Connected(&status))) return -1;
+    if (FAILED(d->client->get_Connected(&status))) status = -1;
     if (status == 1 && (GetWindowLongW(d->hwnd,GWL_STYLE) & WS_VISIBLE)) {
         HWND root = GetAncestor(d->hwnd,GA_ROOT);
-        bool available = root && root==GetForegroundWindow() && !IsIconic(root) &&
-                         d->cutout==std::array<int,5>{};
-        if (focus && available) focusSurface(d);
-        // The app may lose and regain focus between two status checks.
-        d->syncWindowsKeys(available && IsChild(d->hwnd,GetFocus()),focus);
+        bool available = !d->blocked && root && root==GetForegroundWindow() && !IsIconic(root);
+        HWND input = d->blocked ? nullptr : inputSurface(d->hwnd);
+        if (focus && available) focusSurface(d,input);
+        // If a version lacks an identifiable input surface, keep native
+        // mstscax routing. Never intercept for a generic child or dialog.
+        d->watchInput(input);
+        d->updateKeys();
+        *focused = d->ownsInput();
         d->display.apply(d->client.Get(),GetTickCount64());
-    }
+    } else d->watchInput(nullptr);
     return status;
 }
 
@@ -315,6 +386,7 @@ extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = 
     }
     if (clip) releaseInput(d);
     CHECK(clipMenu(d,w,h,clip));
+    d->blocked = clip!=nullptr;
     d->display.resize(w,h,GetTickCount64());
     // Polling also repairs z-order changes without repainting stable frames.
     RECT current{};
@@ -332,18 +404,10 @@ extern "C" HRESULT sm_rect(Desktop* d,int x,int y,int w,int h,const int* clip = 
 }
 extern "C" void sm_release(Desktop* d) { delete d; }
 
+#include "rdp_keys_test.h"
+extern "C" bool sm_probe_shortcuts() { return probeShortcuts(); }
+
 extern "C" HRESULT sm_probe(HWND parent){
-    // Entry, steady focus, loss, re-entry with a held key and explicit refocus.
-    WindowsKeys state;
-    if (state.transition(false,0) || state.transition(true,0)!=WindowsKeys::both ||
-        state.transition(true,0) || state.transition(false,0)!=WindowsKeys::both ||
-        state.transition(false,0) ||
-        state.transition(true,WindowsKeys::left)!=WindowsKeys::right ||
-        state.transition(true,WindowsKeys::left) ||
-        state.transition(true,0)!=WindowsKeys::left ||
-        state.transition(true,WindowsKeys::right,true)!=WindowsKeys::left ||
-        state.transition(true,0)!=WindowsKeys::right ||
-        state.transition(true,0,true)!=WindowsKeys::both) return E_FAIL;
     DisplaySize plan;
     plan.resize(800,600,0);
     if (plan.due) return E_FAIL;

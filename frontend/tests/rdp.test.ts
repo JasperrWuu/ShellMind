@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { desktop } from "../src/rdp";
 
@@ -272,6 +272,115 @@ it("restores keyboard focus only on an explicit request for a visible, uncovered
     await d.close();
   }
 });
+
+const missedFocus = { state: 1, focused: false };
+async function focusFixture() {
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockClear();
+  const host = document.createElement("div");
+  host.getBoundingClientRect = () => new DOMRect(0, 78, 800, 600);
+  const d = desktop(host, 16);
+  const status = vi.fn();
+  onTestFinished(async () => {
+    await d.close();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  await d.start(1, config, null, status);
+  const requests = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(
+        ([cmd, args]) =>
+          cmd === "rdp_view" && args && "focus" in args && args.focus,
+      );
+  return { d, status, requests, host };
+}
+
+it("retries one confirmed miss, never a successful focus or a steady poll", async () => {
+  const { d, status, requests } = await focusFixture();
+  vi.mocked(invoke).mockResolvedValueOnce({ state: 1, focused: true });
+  d.focus();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(requests()).toHaveLength(1);
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(missedFocus)
+    .mockResolvedValueOnce(missedFocus);
+  d.focus();
+  await vi.advanceTimersByTimeAsync(79);
+  expect(requests()).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(requests()).toHaveLength(3);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(requests()).toHaveLength(3);
+  expect(status).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+it.each(["blur", "focusin", "pointerdown", "keydown", "visibilitychange"])(
+  "cancels the pending focus retry on %s",
+  async (event) => {
+    const { d, requests } = await focusFixture();
+    vi.mocked(invoke).mockResolvedValueOnce(missedFocus);
+    d.focus();
+    await Promise.resolve();
+    const receiver = event === "blur" ? window : document;
+    receiver.dispatchEvent(new Event(event));
+    await vi.advanceTimersByTimeAsync(800);
+    expect(requests()).toHaveLength(1);
+  },
+);
+
+it.each(["tab", "menu", "modal", "zero size", "reconnect"])(
+  "does not carry a focus retry across %s changes",
+  async (change) => {
+    const { d, requests, host } = await focusFixture();
+    vi.mocked(invoke).mockResolvedValueOnce(missedFocus);
+    d.focus();
+    await Promise.resolve();
+    if (change === "tab") d.cover(true);
+    if (change === "menu") {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe = vi.fn();
+          disconnect = vi.fn();
+        },
+      );
+      d.cover(false, document.createElement("div"));
+    }
+    if (change === "modal") d.cover(false, "modal");
+    if (change === "zero size")
+      host.getBoundingClientRect = () => new DOMRect();
+    if (change === "reconnect") {
+      await d.close();
+      expect(vi.getTimerCount()).toBe(0);
+      await d.start(2, config, null, vi.fn());
+    }
+    await vi.advanceTimersByTimeAsync(10);
+    d.cover(false);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(requests()).toHaveLength(1);
+  },
+);
+
+it("ignores a late focus failure after expiry or a newer request", async () => {
+  const { d, requests } = await focusFixture();
+  for (const replace of [false, true]) {
+    let finish!: () => void;
+    vi.mocked(invoke).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve(missedFocus);
+      }),
+    );
+    d.focus();
+    if (replace) d.focus();
+    else await vi.advanceTimersByTimeAsync(350);
+    finish();
+    await vi.advanceTimersByTimeAsync(800);
+    expect(requests()).toHaveLength(replace ? 3 : 1);
+  }
+});
+
 it("cancels a pending modal paint when dismissed before the second frame", async () => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockClear();

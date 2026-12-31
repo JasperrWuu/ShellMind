@@ -1,5 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=native/rdp.cpp");
+    println!("cargo:rerun-if-changed=native/rdp_keys.h");
+    println!("cargo:rerun-if-changed=native/rdp_keys_test.h");
     println!("cargo:rerun-if-changed=native/window.cpp");
     cc::Build::new()
         .cpp(true)

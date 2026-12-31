@@ -4,7 +4,10 @@ use shellmind_core::{
     config::{Config, Repository, SavedLogin},
 };
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, ptr::null_mut};
-use tauri::{WebviewWindow, ipc::InvokeResponseBody};
+use tauri::{
+    WebviewWindow,
+    ipc::{InvokeResponseBody, IpcResponse},
+};
 
 unsafe extern "C" {
     fn sm_create(parent: *mut c_void, out: *mut *mut c_void) -> i32;
@@ -19,7 +22,7 @@ unsafe extern "C" {
         h: i32,
         follow_window: bool,
     ) -> i32;
-    fn sm_state(d: *mut c_void, focus: bool) -> i32;
+    fn sm_state(d: *mut c_void, focus: bool, focused: *mut bool) -> i32;
     fn sm_rect(d: *mut c_void, x: i32, y: i32, w: i32, h: i32, clip: *const i32) -> i32;
     fn sm_preview(
         d: *mut c_void,
@@ -28,12 +31,19 @@ unsafe extern "C" {
     );
     fn sm_release(d: *mut c_void);
     #[cfg(test)]
+    fn sm_probe_shortcuts() -> bool;
+    #[cfg(test)]
     fn sm_probe(parent: *mut c_void) -> i32;
     #[cfg(test)]
     fn sm_probe_corners(parent: *mut c_void) -> bool;
 }
 // Left, top, exclusive right/bottom and corner radius, in host pixels.
 type MenuClip = [i32; 5];
+#[derive(serde::Serialize)]
+struct FocusResult {
+    state: i32,
+    focused: bool,
+}
 struct Desktop(*mut c_void);
 impl Desktop {
     fn place(&self, [x, y, w, h]: [i32; 4], clip: Option<MenuClip>) -> Result<()> {
@@ -185,12 +195,17 @@ pub async fn rdp_view(
                 Vec::new()
             };
             let restore = focus == Some(true) && rect[2] > 0 && rect[3] > 0 && clip.is_none();
-            let state = unsafe { sm_state(d.0, restore) };
-            if frame.is_empty() {
-                Ok(InvokeResponseBody::Json(state.to_string()))
-            } else {
+            let mut focused = false;
+            let state = unsafe { sm_state(d.0, restore, &mut focused) };
+            if !frame.is_empty() {
                 frame[..4].copy_from_slice(&state.to_le_bytes());
                 Ok(InvokeResponseBody::Raw(frame))
+            } else if restore {
+                FocusResult { state, focused }
+                    .body()
+                    .map_err(|error| error.to_string())
+            } else {
+                Ok(InvokeResponseBody::Json(state.to_string()))
             }
         })
     })
@@ -204,6 +219,11 @@ pub async fn rdp_close(window: WebviewWindow, target: Target) -> Result<()> {
     })
     .await
 }
+#[test]
+fn windows_key_chords_and_focus_queues() {
+    assert!(unsafe { sm_probe_shortcuts() });
+}
+
 #[test]
 #[ignore = "needs Windows interactive desktop with mstscax"]
 fn create_and_release_control() {
