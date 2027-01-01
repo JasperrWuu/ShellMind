@@ -23,6 +23,7 @@ vi.mock("../src/scrollbar", () => ({ scrollbar: () => () => {} }));
 const write = vi.fn<(bytes: Uint8Array, done: () => void) => void>();
 const paste = vi.fn<(text: string) => void>();
 let options: { theme: Record<string, string> };
+let bracketed = false;
 let parsed: () => void;
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -33,11 +34,18 @@ vi.mock("@xterm/xterm", () => ({
       options = value;
     }
     write = write;
-    paste = paste;
+    deliver!: (data: string) => void;
+    paste(text: string) {
+      paste(text);
+      const value = text.replace(/\r?\n/g, "\r");
+      this.deliver(bracketed ? "\x1b[200~" + value + "\x1b[201~" : value);
+    }
     onWriteParsed(fn: () => void) {
       parsed = fn;
     }
-    onData() {}
+    onData(callback: (data: string) => void) {
+      this.deliver = callback;
+    }
     onBinary() {}
     attachCustomKeyEventHandler() {}
     loadAddon() {}
@@ -146,7 +154,7 @@ it("keeps a timed out stop read-only until the final frame and then permits reco
   const { t, deliver } = opened();
   deliver({ type: "ready" });
   t.paste("");
-  t.paste("display version");
+  await t.paste("display version");
   vi.mocked(invoke).mockRejectedValueOnce("cleanup timed out");
   await expect(t.stop(false)).rejects.toBe("cleanup timed out");
   expect(t.state.status).toBe("正在断开");
@@ -231,5 +239,116 @@ it("scopes recording to one attempt and clears the indicator on write error and 
   finish("expired.txt");
   await waiting;
   expect(t.state.logPath).toBe("");
+  await t.stop(true);
+});
+
+it("reserves clipboard order and never sends Enter alone on a failed read", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  let finish!: (v: string) => void;
+  const source = new Promise<string>((r) => (finish = r));
+  const first = t.paste(source);
+  const enter = t.input("\r");
+  await nextTick();
+  finish("show\nnext");
+  await Promise.all([first, enter]);
+  await Promise.all([t.paste(Promise.resolve("")), t.input("\r")]);
+  const writes = vi
+    .mocked(invoke)
+    .mock.calls.filter(([cmd]) => cmd === "input");
+  expect(
+    writes.map(([, p]) =>
+      String.fromCharCode(...(p as { bytes: number[] }).bytes),
+    ),
+  ).toEqual(["show\rnext", "\r"]);
+  await t.stop(true);
+});
+it("checks authorization again when the paste reaches the front of the queue", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  let permitted = true;
+  const prior = t.input("first");
+  const paste = t.paste("never", () => permitted);
+  permitted = false;
+  await prior;
+  expect(await paste).toBe(false);
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "input"),
+  ).toHaveLength(1);
+  await t.stop(true);
+});
+
+it("cannot revive a disposed tab during a slower sibling close", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  await Promise.all([t.stop(true), t.stop(true)]);
+  t.connect();
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "open"),
+  ).toHaveLength(1);
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "stop"),
+  ).toHaveLength(1);
+});
+
+it("keeps final log errors across End without reviving failed recording or leaking into reconnect", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  let finish!: (path: string) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise<string>((resolve) => (finish = resolve)),
+  );
+  const waiting = t.toggleLog();
+  deliver({ type: "logerror", manual: true });
+  finish("stale.txt");
+  expect(await waiting).toBeUndefined();
+  expect(t.state.logPath).toBe("");
+  deliver({ type: "end", error: "断线" });
+  deliver({ type: "logerror", manual: false });
+  expect(t.state.error).toContain("手动日志");
+  expect(t.state.error).toContain("自动日志");
+  expect(t.state.error).toContain("断线");
+  t.connect();
+  deliver({ type: "logerror", manual: false });
+  expect(t.state.error).toBe("");
+  await t.stop(true);
+});
+
+it("closes bracketed paste on the original target when authority expires mid-frame", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  bracketed = true;
+  try {
+    let valid = true;
+    vi.mocked(invoke).mockImplementationOnce(async () => {
+      valid = false;
+    });
+    const done = t.paste("中".repeat(24000), () => valid);
+    const enter = t.input("\r");
+    expect(await done).toBe(false);
+    expect(await enter).toBe(false);
+    const writes = vi
+      .mocked(invoke)
+      .mock.calls.filter(([cmd]) => cmd === "input")
+      .map(([, args]) =>
+        new TextDecoder("utf-8", { fatal: true }).decode(
+          Uint8Array.from((args as { bytes: number[] }).bytes),
+        ),
+      );
+    expect(writes).toEqual(["\x1b[200~" + "中".repeat(10920), "\x1b[201~"]);
+  } finally {
+    bracketed = false;
+    await t.stop(true);
+  }
+});
+it("surfaces final log failure before exit and allows a second close", async () => {
+  const { t, deliver } = opened();
+  deliver({ type: "ready" });
+  vi.mocked(invoke).mockImplementationOnce(async () => {
+    deliver({ type: "logerror", manual: true });
+    deliver({ type: "end" });
+  });
+  await expect(t.stop(false)).rejects.toContain("手动日志");
+  expect(t.state.status).toBe("已断开");
   await t.stop(true);
 });

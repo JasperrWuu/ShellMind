@@ -154,14 +154,25 @@ export function desktop(host: HTMLElement, id: number) {
       }, retryDelay);
     } else cancelFocus();
   }
-  async function close() {
-    const old = target;
+  let retiring: typeof target;
+  let closing: Promise<void> | undefined;
+  function close(): Promise<void> {
+    if (closing) return closing;
+    retiring ??= target;
     target = undefined;
     detachOverlay();
     clearPreview();
     clearTimeout(timer);
     refresh = undefined;
-    if (old) await invoke("rdp_close", { target: old });
+    if (!retiring) return Promise.resolve();
+    closing = invoke<void>("rdp_close", { target: retiring })
+      .then(() => {
+        retiring = undefined;
+      })
+      .finally(() => {
+        closing = undefined;
+      });
+    return closing;
   }
   async function start(
     attempt: number,
@@ -170,6 +181,7 @@ export function desktop(host: HTMLElement, id: number) {
     status: (v: number, error?: string) => void,
     saved?: { id: number; version: number },
   ) {
+    if (retiring) await close();
     const dest: [number, number] = [id, attempt];
     cancelFocus();
 
@@ -263,7 +275,12 @@ export function desktop(host: HTMLElement, id: number) {
           (value === 0 && (online || performance.now() - started > 1800)) ||
           (!online && performance.now() - started > 60000)
         ) {
-          await close().catch(() => {});
+          try {
+            await close();
+          } catch (cleanup) {
+            status(0, String(cleanup));
+            return;
+          }
           status(
             0,
             online
@@ -273,7 +290,12 @@ export function desktop(host: HTMLElement, id: number) {
         }
       } catch (e) {
         if (target === dest) {
-          await close().catch(() => {});
+          try {
+            await close();
+          } catch (cleanup) {
+            status(0, String(cleanup));
+            return;
+          }
           status(0, String(e));
         }
       } finally {

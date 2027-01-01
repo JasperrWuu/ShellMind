@@ -407,3 +407,16 @@ it("cancels a pending modal paint when dismissed before the second frame", async
     vi.useRealTimers();
   }
 });
+
+it("shares close and retries the same native target after rejected dispatch", async () => {
+  const r = desktop(document.createElement("div"), 11);
+  const ipc = vi.mocked(invoke);
+  ipc.mockClear().mockResolvedValue(1);
+  await r.start(1, config, null, vi.fn());
+  ipc.mockRejectedValueOnce("busy");
+  await expect(r.close()).rejects.toBe("busy");
+  await Promise.all([r.close(), r.close()]);
+  expect(ipc.mock.calls.filter(([c]) => c === "rdp_close")).toEqual(
+    Array(2).fill(["rdp_close", { target: [11, 1] }]),
+  );
+});

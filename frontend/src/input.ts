@@ -89,29 +89,34 @@ export function useInput(
     )
       off("发送异常，已停止同步与发送，请检查各会话");
   }
-  let pasting = false;
   function interruptBatch() {
     if (running.value && !paused.value) stop();
   }
-  function paste(t: Session, value: string) {
+  function paste(
+    t: Session,
+    value: string | Promise<string>,
+    focused?: () => boolean,
+  ) {
     if (t !== current.value) return;
     interruptBatch();
     const members = group.value;
-    if (!members) return t.paste(value);
+    if (!members) {
+      void t.paste(value, focused && (() => !group.value && focused()));
+      return;
+    }
     if (!safe(members)) return off("目标状态已变化，已取消同步粘贴");
-    pasting = true;
-    try {
-      for (const m of members) {
-        if (group.value !== members) break;
-        m.tab.paste(value);
-      }
-    } finally {
-      pasting = false;
+    const valid = () =>
+      group.value === members && safe(members) && focused?.() !== false;
+    for (const { tab } of members) {
+      if (group.value !== members) break;
+      void tab.paste(value, valid)?.then((ok) => {
+        if (!ok && group.value === members) failed(tab.id);
+      });
     }
   }
   function mirror(id: number, data: string, backspace?: boolean) {
     const members = group.value;
-    if (pasting || id !== current.value?.id) return;
+    if (id !== current.value?.id) return;
     interruptBatch();
     if (!members) return;
     if (!safe(members)) return off("登录提示或连接变化，已停止同步输入");
@@ -124,11 +129,7 @@ export function useInput(
           ? data
           : String.fromCharCode(del !== backspace ? 127 : 8);
       void tab
-        .input(
-          text,
-          () =>
-            group.value === members && ready(member) && !authenticating(tab),
-        )
+        .input(text, () => group.value === members && safe(members))
         .then((ok) => {
           if (!ok && group.value === members) failed(tab.id);
         });

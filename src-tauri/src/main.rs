@@ -6,7 +6,7 @@ mod logs;
 mod rdp;
 use connections::*;
 use serde::{Deserialize, Serialize};
-use shellmind_core::config::{Config, Repository, SavedLogin, Store};
+use shellmind_core::config::{Config, Repository, SavedLogin};
 use shellmind_core::{Event, Result, Sessions, Target};
 use tauri::{
     Manager, State,
@@ -102,15 +102,14 @@ async fn open(
     logs: State<'_, logs::Logs>,
     name: Option<String>,
 ) -> Result<()> {
-    let secret = login_secret(&store, &config, secret, saved).await?;
     let logs = logs.inner().clone();
     let key = (target.session, target.attempt);
     let (name, auto) = logs::device(&config, name.as_deref().unwrap_or(""));
-    state.connect(
+    state.connect_with_login(
         target.into(),
         size,
         config,
-        secret,
+        (secret, saved),
         store.inner().clone(),
         session_channel(channel, logs, key, (name, auto)),
     )
@@ -189,9 +188,7 @@ fn main() {
             let base = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&base)?;
             let store = Repository::Managed(base);
-            store
-                .with_store(Store::init)
-                .map_err(std::io::Error::other)?;
+            store.init().map_err(std::io::Error::other)?;
             app.manage(logs::Logs::new(store.clone())?);
             app.manage(store);
             Ok(())

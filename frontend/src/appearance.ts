@@ -73,6 +73,13 @@ export const validColor = (v: unknown): v is string =>
 export const validFont = (v: unknown): v is string =>
   typeof v === "string" && /^[\p{L}\p{M}\p{N} _.,()+&'-]{1,80}$/u.test(v);
 export function readAppearance(raw: string | null) {
+  try {
+    return parseAppearance(raw);
+  } catch {
+    return parseAppearance(null);
+  }
+}
+function parseAppearance(raw: string | null) {
   const state = {
     ...defaults,
     bindings: readKeys(null),
@@ -81,38 +88,36 @@ export function readAppearance(raw: string | null) {
     schemes: presets.map((s) => ({ ...s })),
     selected: 0,
   };
-  if (!raw) return state;
-  try {
-    const data = JSON.parse(raw);
-    state.bindings = readKeys(data.bindings);
-    state.commands = readCommands(data.commands);
-    state.hideCommands = data.hideCommands === true;
-    if (validFont(data.font)) state.font = data.font;
-    if (weights.includes(data.weight)) state.weight = data.weight;
-    if (typeof data.blink === "boolean") state.blink = data.blink;
-    if (Object.hasOwn(shapes, data.shape)) state.shape = data.shape;
-    for (const key of Object.keys(limits) as (keyof typeof limits)[]) {
-      const [min, max] = limits[key];
-      if (Number.isInteger(data[key]) && data[key] >= min && data[key] <= max)
-        state[key] = data[key];
-    }
-    if (
-      Array.isArray(data.schemes) &&
-      data.schemes.length >= 2 &&
-      data.schemes.every(
-        (s: Scheme) =>
-          s &&
-          typeof s.name === "string" &&
-          s.name.trim() &&
-          colorKeys.every((k) => validColor(s[k])),
-      )
-    ) {
-      state.schemes = data.schemes;
-      if (Number.isInteger(data.selected) && state.schemes[data.selected])
-        state.selected = data.selected;
-    }
-  } catch {
-    /* Ignore damaged preferences, never prevent startup. */
+  if (raw === null) return state;
+  const data = JSON.parse(raw);
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    throw new Error("设置数据损坏");
+  state.bindings = readKeys(data.bindings);
+  state.commands = readCommands(data.commands);
+  state.hideCommands = data.hideCommands === true;
+  if (validFont(data.font)) state.font = data.font;
+  if (weights.includes(data.weight)) state.weight = data.weight;
+  if (typeof data.blink === "boolean") state.blink = data.blink;
+  if (Object.hasOwn(shapes, data.shape)) state.shape = data.shape;
+  for (const key of Object.keys(limits) as (keyof typeof limits)[]) {
+    const [min, max] = limits[key];
+    if (Number.isInteger(data[key]) && data[key] >= min && data[key] <= max)
+      state[key] = data[key];
+  }
+  if (
+    Array.isArray(data.schemes) &&
+    data.schemes.length >= 2 &&
+    data.schemes.every(
+      (s: Scheme) =>
+        s &&
+        typeof s.name === "string" &&
+        s.name.trim() &&
+        colorKeys.every((k) => validColor(s[k])),
+    )
+  ) {
+    state.schemes = data.schemes;
+    if (Number.isInteger(data.selected) && state.schemes[data.selected])
+      state.selected = data.selected;
   }
   return state;
 }
@@ -190,6 +195,31 @@ let pending: string | undefined;
 let readFailed = false;
 let retrySave = false;
 let importing = false;
+let baseline: string | null = null;
+let revision = 0;
+let warnedRevision = -1;
+
+// Let the user retry a failed write. Repeating exit without further edits
+// after seeing the error must also work on permanently read-only storage.
+export async function flushForExit() {
+  const error = await flushAppearance();
+  if (error && revision > 0 && warnedRevision !== revision) {
+    warnedRevision = revision;
+    throw error + " 再次退出将放弃未保存的更改。";
+  }
+}
+
+function restoreSnapshot(raw: string) {
+  try {
+    Object.assign(prefs, parseAppearance(raw));
+    return true;
+  } catch {
+    /* Preserve the original data for recovery. */
+  }
+  readFailed = true;
+  storageError.value = "设置数据损坏，已保留原始内容。当前更改仅本次有效。";
+  return false;
+}
 export async function flushAppearance() {
   // A change and an exit/relocation request can occur in the same Vue tick.
   await nextTick();
@@ -204,6 +234,8 @@ export async function flushAppearance() {
 export async function restoreAppearance() {
   storageError.value = "";
   readFailed = retrySave = importing = false;
+  revision = 0;
+  warnedRevision = -1;
   let json: string | null;
   try {
     json = await invoke<string | null>("load_appearance");
@@ -213,14 +245,15 @@ export async function restoreAppearance() {
     storageError.value = "设置读取失败，当前更改仅本次有效。请检查仓库并重启。";
     return;
   }
-  if (json) {
-    Object.assign(prefs, readAppearance(json));
+  baseline = json;
+  if (json !== null) {
+    restoreSnapshot(json);
     return;
   }
   try {
     const legacy = localStorage.getItem(storageKey);
-    if (!legacy) return;
-    Object.assign(prefs, readAppearance(legacy));
+    if (legacy === null || !restoreSnapshot(legacy)) return;
+    revision++;
     importing = true;
     queueSave();
     await saving;
@@ -236,10 +269,18 @@ async function savePending() {
     const json = pending;
     pending = undefined;
     try {
-      await invoke("save_appearance", { json });
+      await invoke("save_appearance", { json, expected: baseline });
+      baseline = json;
       retrySave = false;
       storageError.value = "";
-    } catch {
+    } catch (e) {
+      if (e === "设置已由其他窗口修改，请重新打开应用") {
+        readFailed = true;
+        retrySave = false;
+        pending = undefined;
+        storageError.value = e;
+        return;
+      }
       retrySave = true;
       storageError.value = "无法保存设置，当前更改仅本次有效。";
       continue;
@@ -260,7 +301,10 @@ function queueSave() {
   pending = JSON.stringify(prefs);
 }
 export function installAppearance() {
-  watch(prefs, queueSave);
+  watch(prefs, () => {
+    revision++;
+    queueSave();
+  });
   watchEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("dark", dark.value);

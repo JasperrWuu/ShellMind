@@ -79,20 +79,41 @@ pub async fn create_folder(store: State<'_, Repository>, parent: i64, name: Stri
     with_store(&store, move |s| s.folder(parent, name)).await
 }
 #[tauri::command]
-pub async fn rename_folder(store: State<'_, Repository>, id: i64, name: String) -> Result<()> {
-    with_store(&store, move |s| s.rename_folder(id, name)).await
+pub async fn rename_folder(
+    store: State<'_, Repository>,
+    id: i64,
+    parent: i64,
+    original: String,
+    name: String,
+) -> Result<()> {
+    with_store(&store, move |s| {
+        s.rename_folder(id, parent, &original, name)
+    })
+    .await
 }
 #[tauri::command]
-pub async fn delete_folder(store: State<'_, Repository>, id: i64) -> Result<()> {
-    with_store(&store, move |s| s.delete_folder(id)).await
+pub async fn delete_folder(
+    store: State<'_, Repository>,
+    id: i64,
+    parent: i64,
+    original: String,
+) -> Result<()> {
+    with_store(&store, move |s| s.delete_folder(id, parent, &original)).await
 }
 #[tauri::command]
 pub async fn load_appearance(store: State<'_, Repository>) -> Result<Option<String>> {
     with_store(&store, Store::appearance).await
 }
 #[tauri::command]
-pub async fn save_appearance(store: State<'_, Repository>, json: String) -> Result<()> {
-    with_store(&store, move |s| s.save_appearance(json)).await
+pub async fn save_appearance(
+    store: State<'_, Repository>,
+    expected: Option<String>,
+    json: String,
+) -> Result<()> {
+    with_store(&store, move |s| {
+        s.save_appearance(expected.as_deref(), json)
+    })
+    .await
 }
 #[tauri::command]
 pub async fn repository_path(store: State<'_, Repository>) -> Result<String> {

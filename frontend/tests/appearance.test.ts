@@ -5,6 +5,7 @@ import {
   addScheme,
   installAppearance,
   flushAppearance,
+  flushForExit,
   restoreAppearance,
   storageError,
   prefs,
@@ -31,6 +32,7 @@ it("migrates legacy appearance only after the repository accepts it", async () =
   await restoreAppearance();
   expect(prefs.size).toBe(19);
   expect(invoke).toHaveBeenCalledWith("save_appearance", {
+    expected: null,
     json: JSON.stringify(prefs),
   });
   expect(removeItem).toHaveBeenCalledWith("shellmind.appearance.v1");
@@ -57,6 +59,7 @@ it("keeps legacy data after a failed import and retries before relocation", asyn
   expect(await flushAppearance()).toBe("");
   expect(removeItem).toHaveBeenCalledWith("shellmind.appearance.v1");
   expect(invoke).toHaveBeenLastCalledWith("save_appearance", {
+    expected: null,
     json: JSON.stringify(prefs),
   });
   expect(prefs.size).toBe(23);
@@ -114,6 +117,7 @@ it("flushes only the newest slider value behind an in-flight save", async () => 
     expect(await done).toBe("");
     expect(writes.mock.calls).toHaveLength(count + 2);
     expect(invoke).toHaveBeenLastCalledWith("save_appearance", {
+      expected: (writes.mock.calls[count][1] as { json: string }).json,
       json: JSON.stringify(prefs),
     });
   } finally {
@@ -281,4 +285,48 @@ it("highlights wrapped text, skips ANSI colors and clears stale ranges on redraw
   expect(info.size).toBe(1);
   dispose!();
   expect(info.size).toBe(0);
+});
+
+it.each(["{bad", "null", "[]", ""])(
+  "protects damaged snapshots %j",
+  async (raw) => {
+    const removeItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => raw, removeItem });
+    for (const value of [null, raw]) {
+      vi.mocked(invoke).mockClear().mockResolvedValueOnce(value);
+      await restoreAppearance();
+      expect(await flushAppearance()).toContain("损坏");
+      expect(removeItem).not.toHaveBeenCalled();
+      expect(invoke).toHaveBeenCalledTimes(1);
+    }
+    vi.mocked(invoke).mockResolvedValueOnce("{}");
+    await restoreAppearance();
+  },
+);
+
+it("preserves a newer window's settings and warns once per unsaved revision at exit", async () => {
+  const scope = effectScope();
+  const conflict = "设置已由其他窗口修改，请重新打开应用";
+  vi.mocked(invoke)
+    .mockClear()
+    .mockResolvedValueOnce("{}")
+    .mockRejectedValueOnce(conflict);
+  await restoreAppearance();
+  scope.run(installAppearance);
+  try {
+    prefs.size = 23;
+    await expect(flushForExit()).rejects.toContain(conflict);
+    expect(invoke).toHaveBeenLastCalledWith("save_appearance", {
+      expected: "{}",
+      json: JSON.stringify(prefs),
+    });
+    await expect(flushForExit()).resolves.toBeUndefined();
+    prefs.size = 24;
+    await expect(flushForExit()).rejects.toContain(conflict);
+    expect(invoke).toHaveBeenCalledTimes(2);
+  } finally {
+    scope.stop();
+    vi.mocked(invoke).mockResolvedValueOnce("{}");
+    await restoreAppearance();
+  }
 });

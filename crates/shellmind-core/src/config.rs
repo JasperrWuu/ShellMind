@@ -60,6 +60,12 @@ pub fn canonical(host: &str) -> Result<String> {
     Ok(h.to_ascii_lowercase())
 }
 impl Config {
+    pub(crate) fn validate_secret(&self, value: &str) -> Result<()> {
+        if matches!(self, Self::Telnet { .. }) && value.chars().any(char::is_control) {
+            return Err("Telnet 密码不能含控制字符".into());
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<()> {
         if let Self::Telnet { user, .. } = self
             && (user.chars().any(char::is_control) || user.len() > 256)
@@ -149,15 +155,102 @@ fn db<T>(v: rusqlite::Result<T>) -> Result<T> {
 }
 impl Store {
     pub fn init(&self) -> Result<()> {
-        let c = self.open(rusqlite::OpenFlags::default())?;
-        db(c.execute_batch("BEGIN IMMEDIATE;
- CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER REFERENCES folders(id),name TEXT,normalized TEXT,UNIQUE(parent,normalized));
- INSERT OR IGNORE INTO folders VALUES(1,NULL,'Sessions','sessions');
- CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY AUTOINCREMENT,version INTEGER,folder INTEGER REFERENCES folders(id),name TEXT,options TEXT);
- CREATE TABLE IF NOT EXISTS appearance(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS known_hosts(host TEXT,port INTEGER,key BLOB NOT NULL,PRIMARY KEY(host,port));
- CREATE TABLE IF NOT EXISTS profile_secrets(profile INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,protected BLOB NOT NULL);
- PRAGMA user_version=2;COMMIT;"))
+        if !self.0.try_exists().map_err(|_| "无法检查仓库文件")? {
+            // Publish only a fully initialized database. Never initialize a file
+            // which appeared between the existence check and publication.
+            let temp =
+                tempfile::NamedTempFile::new_in(self.directory()).map_err(|_| "无法创建仓库")?;
+            {
+                let c = Store(temp.path().to_owned()).conn()?;
+                db(c.execute_batch("BEGIN IMMEDIATE;
+ CREATE TABLE folders(id INTEGER PRIMARY KEY AUTOINCREMENT,parent INTEGER REFERENCES folders(id),name TEXT,normalized TEXT,UNIQUE(parent,normalized));
+ INSERT INTO folders VALUES(1,NULL,'Sessions','sessions');
+ CREATE TABLE profiles(id INTEGER PRIMARY KEY AUTOINCREMENT,version INTEGER,folder INTEGER REFERENCES folders(id),name TEXT,options TEXT);
+ CREATE TABLE appearance(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+ CREATE TABLE known_hosts(host TEXT,port INTEGER,key BLOB NOT NULL,PRIMARY KEY(host,port));
+ CREATE TABLE profile_secrets(profile INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,protected BLOB NOT NULL);
+ PRAGMA user_version=2;COMMIT;"))?;
+            }
+            temp.persist_noclobber(&self.0)
+                .map_err(|_| "无法创建仓库，请检查目录")?;
+            return Ok(());
+        }
+        self.init_existing()
+    }
+
+    fn init_existing(&self) -> Result<()> {
+        let mut c = self.conn()?;
+        if !Self::needs_upgrade(&c)? {
+            return Ok(());
+        }
+        let tx = db(c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
+        if !Self::needs_upgrade(&tx)? {
+            return Ok(());
+        }
+        // Hold the writer reservation while a separate connection takes the backup.
+        let backup = tempfile::Builder::new()
+            .prefix("shellmind-pre-upgrade-")
+            .suffix(".bak")
+            .tempfile_in(self.directory())
+            .map_err(|_| "无法创建升级备份")?;
+        let path = backup.path().to_str().ok_or("无效的备份路径")?;
+        db(self.conn()?.execute("VACUUM INTO ?1", [path]))?;
+        backup
+            .as_file()
+            .sync_all()
+            .map_err(|_| "无法保存升级备份")?;
+        backup.keep().map_err(|_| "无法保留升级备份")?;
+        db(tx.execute_batch("CREATE TABLE IF NOT EXISTS profile_secrets(profile INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,protected BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS appearance(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            PRAGMA user_version=2;"))?;
+        if Self::needs_upgrade(&tx)?
+            || db(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                [],
+                |r| r.get::<_, bool>(0),
+            ))?
+        {
+            return Err("升级后仓库校验失败".into());
+        }
+        db(tx.commit())
+    }
+
+    fn directory(&self) -> &std::path::Path {
+        self.0
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."))
+    }
+
+    fn needs_upgrade(c: &Connection) -> Result<bool> {
+        let version: i64 = db(c.query_row("PRAGMA user_version", [], |r| r.get(0)))?;
+        let invalid = "仓库结构不完整或不是 ShellMind 数据库，请检查仓库路径和备份";
+        if !matches!(version, 1 | 2) {
+            return Err(invalid.into());
+        }
+        // Check the actual columns, including the host trust table. Older v2
+        // releases have credentials but do not yet have an appearance row/table.
+        c.prepare("SELECT f.id,f.parent,f.name,f.normalized,p.id,p.version,p.folder,p.name,p.options,h.host,h.port,h.key
+            FROM folders f,profiles p,known_hosts h LIMIT 0").map_err(|_|invalid)?;
+        let (root,secret,appearance,host_key,folder_key):(bool,bool,bool,bool,bool)=db(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM folders WHERE id=1 AND parent IS NULL),
+            EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='profile_secrets'),
+            EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='appearance'),
+            EXISTS(SELECT 1 FROM pragma_index_list('known_hosts') i WHERE i.[unique] AND NOT i.partial AND (SELECT group_concat(name) FROM pragma_index_info(i.name))='host,port'),
+            EXISTS(SELECT 1 FROM pragma_index_list('folders') i WHERE i.[unique] AND NOT i.partial AND (SELECT group_concat(name) FROM pragma_index_info(i.name))='parent,normalized')",[],
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))))?;
+        if !root || !host_key || !folder_key || (version == 2 && !secret) {
+            return Err(invalid.into());
+        }
+        if secret {
+            c.prepare("SELECT profile,protected FROM profile_secrets LIMIT 0")
+                .map_err(|_| invalid)?;
+        }
+        if appearance {
+            c.prepare("SELECT id,json FROM appearance LIMIT 0")
+                .map_err(|_| invalid)?;
+        }
+        Ok(version == 1 || !appearance)
     }
     fn conn(&self) -> Result<Connection> {
         // Only initialization may create a database. A detached volume or
@@ -215,7 +308,7 @@ impl Store {
         .map_err(|_| "无法创建目录，请检查同级重名或存储权限")?;
         Ok(c.last_insert_rowid())
     }
-    pub fn rename_folder(&self, id: i64, name: String) -> Result<()> {
+    pub fn rename_folder(&self, id: i64, parent: i64, original: &str, name: String) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
             return Err("请填写文件夹名称".into());
@@ -223,25 +316,25 @@ impl Store {
         let changed = self
             .conn()?
             .execute(
-                "UPDATE folders SET name=?,normalized=? WHERE id=? AND id>1",
-                params![name, name.to_lowercase(), id],
+                "UPDATE folders SET name=?,normalized=? WHERE id=? AND id>1 AND parent=? AND name=?",
+                params![name, name.to_lowercase(), id,parent,original],
             )
             .map_err(|_| "无法重命名，请检查同级重名或存储权限")?;
         if changed == 0 {
-            return Err("此文件夹不可修改".into());
+            return Err("文件夹已变更或不可修改，请刷新后重试".into());
         }
         Ok(())
     }
-    pub fn delete_folder(&self, id: i64) -> Result<()> {
+    pub fn delete_folder(&self, id: i64, expected_parent: i64, original: &str) -> Result<()> {
         let mut conn = self.conn()?;
         let tx = db(conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
         let parent: i64 = tx
             .query_row(
-                "SELECT parent FROM folders WHERE id=? AND id>1",
-                [id],
+                "SELECT parent FROM folders WHERE id=? AND id>1 AND parent=? AND name=?",
+                params![id, expected_parent, original],
                 |r| r.get(0),
             )
-            .map_err(|_| "此文件夹不可删除")?;
+            .map_err(|_| "文件夹已变更或不可删除，请刷新后重试")?;
         db(tx.execute(
             "UPDATE profiles SET folder=?,version=version+1 WHERE folder=?",
             params![parent, id],
@@ -263,14 +356,23 @@ impl Store {
             .query_row("SELECT json FROM appearance WHERE id=1", [], |r| r.get(0))
             .optional())
     }
-    pub fn save_appearance(&self, json: String) -> Result<()> {
+    pub fn save_appearance(&self, expected: Option<&str>, json: String) -> Result<()> {
         if !serde_json::from_str::<serde_json::Value>(&json).is_ok_and(|value| value.is_object()) {
             return Err("外观配置无效".into());
         }
-        db(self
-            .conn()?
-            .execute("INSERT OR REPLACE INTO appearance VALUES (1,?)", [json]))?;
-        Ok(())
+        let mut conn = self.conn()?;
+        let tx = db(conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
+        let current: Option<String> = db(tx
+            .query_row("SELECT json FROM appearance WHERE id=1", [], |r| r.get(0))
+            .optional())?;
+        if current.as_deref() == Some(&json) {
+            return Ok(());
+        }
+        if current.as_deref() != expected {
+            return Err("设置已由其他窗口修改，请重新打开应用".into());
+        }
+        db(tx.execute("INSERT OR REPLACE INTO appearance VALUES (1,?)", [json]))?;
+        db(tx.commit())
     }
     pub fn save(&self, p: Profile) -> Result<Profile> {
         Ok(self.save_with_secret(p, None)?.profile)
@@ -278,6 +380,9 @@ impl Store {
     pub fn save_with_secret(&self, mut p: Profile, secret: Option<String>) -> Result<SavedProfile> {
         let secret = secret.map(zeroize::Zeroizing::new);
         p.config.validate()?;
+        if let Some(value) = secret.as_ref() {
+            p.config.validate_secret(value)?;
+        }
         p.name = p.name.trim().to_string();
         if p.name.is_empty() {
             return Err("请填写会话名称".into());

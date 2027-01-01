@@ -220,10 +220,13 @@ it("only mirrors visible input, translates Backspace and stops on membership or 
   input.paste(a, "text");
   expect(a.paste).toHaveBeenCalledOnce();
   expect(b.paste).toHaveBeenCalledOnce();
+  const permit = vi.mocked(b.paste).mock.calls[0][1]!;
+  expect(permit()).toBe(true);
   b.state.status = "已断开";
   expect(input.synced.value).toBe(false);
   b.state.status = "已连接";
   input.toggle();
+  expect(permit()).toBe(false);
   visible.value = [tab(3, "RDP")];
   expect(input.synced.value).toBe(false);
   input.toggle();
@@ -264,7 +267,10 @@ it.each(["paste", "key"])(
     expect(a.input).toHaveBeenCalledTimes(1);
     expect(b.input).toHaveBeenCalledTimes(method === "paste" ? 1 : 2);
     if (method === "paste")
-      expect(b.paste).toHaveBeenCalledExactlyOnceWith("manual");
+      expect(b.paste).toHaveBeenCalledExactlyOnceWith(
+        "manual",
+        expect.any(Function),
+      );
     else
       expect(b.input).toHaveBeenLastCalledWith("manual", expect.any(Function));
     expect(input.running.value).toBeUndefined();

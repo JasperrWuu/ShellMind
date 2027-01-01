@@ -53,7 +53,12 @@ vi.mock("../src/terminal", () => ({
     attempt: () => 1,
     input,
     prompt,
-    paste,
+    async paste(value: string | Promise<string>, valid?: () => boolean) {
+      const text = await value;
+      if (!text || valid?.() === false) return false;
+      paste(text);
+      return true;
+    },
     connect,
     stop,
   }),
@@ -445,6 +450,7 @@ it("pastes multiline clipboard data directly through the native reader and rejec
       value: { getData: () => text },
     });
     expect(host.element.dispatchEvent(e)).toBe(false);
+    await flushPromises();
     expect(paste).toHaveBeenCalledTimes(2);
     vi.mocked(invoke).mockResolvedValueOnce("shortcut");
     await host.trigger("keydown", { key: "v", ctrlKey: true, shiftKey: true });
@@ -737,6 +743,8 @@ it("uses an app folder menu and keeps the root protected", async () => {
     await flushPromises();
     expect(invoke).toHaveBeenCalledWith("rename_folder", {
       id: 2,
+      parent: 1,
+      original: "old",
       name: "new",
     });
     expect(w.get(".folder").text()).toBe("new");
@@ -747,7 +755,11 @@ it("uses an app folder menu and keeps the root protected", async () => {
       .mockResolvedValueOnce({ folders: [[1, 0, "Sessions"]], profiles: [] });
     await w.get(".confirmation .primary").trigger("click");
     await flushPromises();
-    expect(invoke).toHaveBeenCalledWith("delete_folder", { id: 2 });
+    expect(invoke).toHaveBeenCalledWith("delete_folder", {
+      id: 2,
+      parent: 1,
+      original: "new",
+    });
     expect(w.find(".folder").exists()).toBe(false);
   } finally {
     w.unmount();

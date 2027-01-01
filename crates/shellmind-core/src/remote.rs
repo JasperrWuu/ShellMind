@@ -3,7 +3,7 @@ use russh::{AlgorithmKind, ChannelMsg, cipher, client, kex, keys::*};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, oneshot},
     time::{sleep, sleep_until, timeout},
 };
 use tokio_serial::SerialStream;
@@ -121,16 +121,23 @@ type Channel = russh::Channel<client::Msg>;
 struct Ssh {
     channel: Channel,
     _session: client::Handle<Verify>,
+    early: Vec<u8>,
 }
 enum Transport {
     Ssh(Box<Ssh>),
     Tcp(TcpStream, Telnet),
     Serial(SerialStream),
 }
-async fn confirmed(ch: &mut Channel) -> Result<()> {
+async fn confirmed(ch: &mut Channel, early: &mut Vec<u8>) -> Result<()> {
     loop {
         match ch.wait().await {
             Some(ChannelMsg::Success) => return Ok(()),
+            Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                if data.len() > 65536 - early.len() {
+                    return Err("SSH 就绪前输出过多，内容可能不完整".into());
+                }
+                early.extend_from_slice(&data);
+            }
             Some(ChannelMsg::Failure | ChannelMsg::Close | ChannelMsg::Eof) | None => {
                 return Err("SSH 服务端拒绝伪终端或交互 shell".into());
             }
@@ -143,6 +150,7 @@ struct Connection {
     store: Repository,
     rx: mpsc::Receiver<Action>,
     emit: Sink,
+    flow: super::Flow,
 }
 impl Connection {
     async fn ssh(
@@ -187,6 +195,9 @@ impl Connection {
             self.store
                 .with_store(|s| s.trusted(&host, port, &blob, true))?;
         }
+        if *self.flow.stop.borrow() {
+            return Err("连接已取消".into());
+        }
         reply.send(true).map_err(|_| "SSH 握手中断")?;
         timeout(LIMIT, async {
             let mut session = connect.await.map_err(ssh_connect_error)?;
@@ -202,6 +213,9 @@ impl Connection {
                     _ => "无法载入 SSH 私钥，请检查文件格式和私钥口令",
                 })?;
                 drop(passphrase);
+                if *self.flow.stop.borrow() {
+                    return Err("连接已取消".into());
+                }
                 let alg = if k.algorithm().is_rsa() {
                     session
                         .best_supported_rsa_hash()
@@ -225,6 +239,7 @@ impl Connection {
                 .channel_open_session()
                 .await
                 .map_err(|_| "SSH 会话打开失败")?;
+            let mut early = Vec::new();
             channel
                 .request_pty(
                     true,
@@ -237,21 +252,23 @@ impl Connection {
                 )
                 .await
                 .map_err(|_| "无法请求 PTY")?;
-            confirmed(&mut channel).await?;
+            confirmed(&mut channel, &mut early).await?;
             channel
                 .request_shell(true)
                 .await
                 .map_err(|_| "无法启动交互 shell")?;
-            confirmed(&mut channel).await?;
+            confirmed(&mut channel, &mut early).await?;
             Ok(Transport::Ssh(Box::new(Ssh {
                 channel,
                 _session: session,
+                early,
             })))
         })
         .await
         .map_err(|_| "SSH 验证或启动超时")?
     }
     async fn start(&mut self, c: Config, secret: String) -> Result<Transport> {
+        c.validate_secret(&secret)?;
         match c {
             Config::SSH {
                 host,
@@ -260,9 +277,6 @@ impl Connection {
                 key,
             } => self.ssh(host, port, user, key, secret).await,
             Config::Telnet { host, port, user } => {
-                if secret.chars().any(char::is_control) {
-                    return Err("Telnet 密码不能含控制字符".into());
-                }
                 let tcp = timeout(LIMIT, TcpStream::connect((host.as_str(), port)))
                     .await
                     .map_err(|_| "Telnet 连接超时")?
@@ -316,6 +330,11 @@ impl Connection {
             return Ok(());
         }
         let mut window = OutputWindow::new();
+        if let Transport::Ssh(ssh) = &mut io {
+            for chunk in std::mem::take(&mut ssh.early).chunks(16384) {
+                window.send(chunk.to_vec(), &*self.emit)?;
+            }
+        }
         let mut buffer = [0; 16384];
         let mut ended = false;
         let mut login_pending = matches!(io, Transport::Tcp(..));
@@ -329,11 +348,9 @@ impl Connection {
                         t.expire_login();
                     }
                 }
-                _ = sleep_until(window.deadline), if window.pending() => {
-                    return Err("终端未响应，输出可能不完整".into());
-                }
+                _ = sleep_until(window.deadline), if window.pending() => self.flow.check_progress(&mut window)?,
+                _ = self.flow.ack.changed(), if window.pending() => window.ack(*self.flow.ack.borrow_and_update()),
                 action = self.rx.recv() => match action {
-                    Some(Action::Ack(n)) => window.ack(n),
                     Some(a @ (Action::Input(_) | Action::Size(_))) if !ended => {
                         timeout(LIMIT, io.write(a)).await.map_err(|_| "写入超时，执行结果未知")??;
                     }
@@ -341,15 +358,16 @@ impl Connection {
                     _ => {}
                 },
                 chunk = io.read(&mut buffer), if !ended && window.can_read() => {
-                    let Some(data) = chunk? else { ended = true; continue };
+                    let Some(data) = chunk? else { self.flow.drain();ended = true; continue };
                     let data = if let Transport::Tcp(tcp, t) = &mut io {
                         let (out, reply) = t.decode(&data);
                         if !reply.is_empty() {
+                            let reply=zeroize::Zeroizing::new(reply);
                             timeout(LIMIT, tcp.write_all(&reply)).await
                                 .map_err(|_| "协商超时")?.map_err(|_| "协商中断")?;
                         }
                         out
-                    } else { data };
+                    } else { data.into_owned() };
                     if !data.is_empty() {
                         window.send(data, &*self.emit)?;
                     }
@@ -360,21 +378,21 @@ impl Connection {
     }
 }
 impl Transport {
-    async fn read(&mut self, buf: &mut [u8]) -> Result<Option<Vec<u8>>> {
+    async fn read<'a>(&mut self, buf: &'a mut [u8]) -> Result<Option<std::borrow::Cow<'a, [u8]>>> {
         match self {
             Self::Ssh(ssh) => match ssh.channel.wait().await {
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
-                    Ok(Some(data.to_vec()))
+                    Ok(Some(data.to_vec().into()))
                 }
                 Some(ChannelMsg::Eof | ChannelMsg::Close) | None => Ok(None),
-                _ => Ok(Some(vec![])),
+                _ => Ok(Some(Vec::new().into())),
             },
             Self::Tcp(tcp, _) => {
                 let n = tcp.read(buf).await.map_err(|_| "Telnet 连接中断")?;
                 if n == 0 {
                     return Ok(None);
                 }
-                Ok(Some(buf[..n].to_vec()))
+                Ok(Some((&buf[..n]).into()))
             }
             Self::Serial(s) => {
                 let n = s
@@ -384,7 +402,7 @@ impl Transport {
                 if n == 0 {
                     return Err("串口设备已断开".into());
                 }
-                Ok(Some(buf[..n].to_vec()))
+                Ok(Some((&buf[..n]).into()))
             }
         }
     }
@@ -416,17 +434,19 @@ pub fn run(
     secret: String,
     store: Repository,
     rx: mpsc::Receiver<Action>,
-    mut stop: watch::Receiver<bool>,
+    flow: super::Flow,
     emit: Sink,
 ) -> Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "无法启动连接任务")?;
+    let mut stop = flow.stop.clone();
     let mut conn = Connection {
         size,
         store,
         rx,
+        flow,
         emit,
     };
     rt.block_on(async {

@@ -1,4 +1,5 @@
 use super::{Action, PtySize};
+use zeroize::{Zeroize, Zeroizing};
 const IAC: u8 = 255;
 const WILL: u8 = 251;
 const WONT: u8 = 252;
@@ -77,7 +78,15 @@ impl Telnet {
     }
     pub fn decode(&mut self, b: &[u8]) -> (Vec<u8>, Vec<u8>) {
         use State::*;
-        let (mut text, mut reply) = (vec![], vec![]);
+        if self.login.is_none()
+            && matches!(self.state, Text)
+            && !self.cr
+            && !b.contains(&IAC)
+            && !b.contains(&13)
+        {
+            return (b.to_vec(), Vec::new());
+        }
+        let (mut text, mut reply) = (Vec::with_capacity(b.len()), vec![]);
         for &v in b {
             self.state = match self.state {
                 Text if v == IAC => Command,
@@ -148,6 +157,7 @@ impl Telnet {
         }
         if let Some(login) = &mut self.login {
             if let Some(value) = login.prompt(&text) {
+                let value = Zeroizing::new(value);
                 for byte in value.bytes() {
                     literal(&mut reply, byte)
                 }
@@ -204,11 +214,16 @@ struct Login {
     line: Vec<u8>,
     start: std::time::Instant,
 }
+impl Drop for Login {
+    fn drop(&mut self) {
+        self.password.zeroize();
+    }
+}
 impl Login {
     fn prompt(&mut self, data: &[u8]) -> Option<String> {
         if self.start.elapsed().as_secs() >= 30 {
             self.user.clear();
-            self.password.clear();
+            self.password.zeroize();
             return None;
         }
         for &b in data {
@@ -249,4 +264,14 @@ fn prompts_once_only() {
     let mut t = Telnet::new(PtySize::default()).login("user".into(), "test".into());
     t.encode(Action::Input(vec![13]));
     assert!(t.decode(b"Password:").1.is_empty())
+}
+
+#[test]
+fn plain_chunks_respect_pending_telnet_state() {
+    let mut t = Telnet::new(PtySize::default());
+    assert_eq!(t.decode(b"abc").0, b"abc");
+    assert_eq!(t.decode(b"\r").0, b"\r");
+    assert_eq!(t.decode(b"\0d").0, b"d");
+    assert!(t.decode(&[IAC, WILL]).0.is_empty());
+    assert_eq!(t.decode(b"\x01e"), (b"e".to_vec(), vec![IAC, DO, 1]));
 }

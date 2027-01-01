@@ -8,7 +8,11 @@ use std::{
     collections::HashMap,
     fs::{self, File},
     io::{self, BufWriter, Write},
-    sync::mpsc::{self, RecvTimeoutError, SyncSender},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
+    },
     time::{Duration, Instant},
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -16,45 +20,144 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 mod tests;
 
 type Key = (u32, u32);
-type Report = Box<dyn Fn(bool) + Send>;
+type Report = Box<dyn Fn(bool) + Send + Sync>;
+const CONTROL_WAIT: Duration = Duration::from_secs(2);
+const PRESSURE_WAIT: Duration = Duration::from_millis(250);
+struct Recording {
+    auto: AtomicBool,
+    manual: AtomicBool,
+    aborted: AtomicBool,
+    report: Report,
+}
+impl Recording {
+    fn enabled(&self) -> bool {
+        self.auto.load(Ordering::Acquire) || self.manual.load(Ordering::Acquire)
+    }
+    fn fail(&self, manual: bool) {
+        let flag = if manual { &self.manual } else { &self.auto };
+        if flag.swap(false, Ordering::AcqRel) {
+            (self.report)(manual)
+        }
+    }
+    fn abort(&self) {
+        if self.aborted.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.fail(false);
+        self.fail(true);
+    }
+}
 enum Message {
-    Begin(Key, String, bool, Report),
+    Begin(Key, String, Arc<Recording>),
     Data(Key, Vec<u8>),
     Manual(Key, bool, mpsc::Sender<Result<Option<String>>>),
-    End(Key),
+    End(Key, mpsc::Sender<()>),
     Shutdown(mpsc::Sender<()>),
 }
 #[derive(Clone)]
-pub struct Logs(SyncSender<Message>);
+pub struct Logs {
+    tx: SyncSender<Message>,
+    active: Arc<Mutex<HashMap<Key, Arc<Recording>>>>,
+}
 impl Logs {
     pub fn new(repo: Repository) -> io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel(256);
         std::thread::Builder::new()
             .name("session-logs".into())
             .spawn(move || worker(repo, rx))?;
-        Ok(Self(tx))
+        Ok(Self {
+            tx,
+            active: Default::default(),
+        })
+    }
+    // Keep one FIFO for data and control. The normal path never sleeps.
+    fn post(&self, mut msg: Message, until: Instant) -> bool {
+        loop {
+            match self.tx.try_send(msg) {
+                Ok(()) => return true,
+                Err(TrySendError::Full(back)) if Instant::now() < until => {
+                    msg = back;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(_) => return false,
+            }
+        }
     }
     pub fn begin(&self, key: Key, name: String, auto: bool, report: Report) {
-        let _ = self.0.send(Message::Begin(key, name, auto, report));
+        let state = Arc::new(Recording {
+            auto: AtomicBool::new(auto),
+            manual: AtomicBool::new(false),
+            aborted: AtomicBool::new(false),
+            report,
+        });
+        self.active.lock().unwrap().insert(key, state.clone());
+        if !self.post(
+            Message::Begin(key, name, state.clone()),
+            Instant::now() + PRESSURE_WAIT,
+        ) {
+            state.abort();
+        }
+    }
+    fn recording(&self, key: Key) -> Option<Arc<Recording>> {
+        self.active
+            .lock()
+            .unwrap()
+            .get(&key)
+            .cloned()
+            .filter(|r| !r.aborted.load(Ordering::Acquire))
     }
     pub fn data(&self, key: Key, bytes: Vec<u8>) {
-        // Apply backpressure only if disk falls a full queue behind. Do not silently discard text.
-        let _ = self.0.send(Message::Data(key, bytes));
+        let Some(r) = self.recording(key) else { return };
+        if r.enabled() && !self.post(Message::Data(key, bytes), Instant::now() + PRESSURE_WAIT) {
+            r.abort();
+        }
     }
     pub fn end(&self, key: Key) {
-        let _ = self.0.send(Message::End(key));
+        let Some(r) = self.active.lock().unwrap().remove(&key) else {
+            return;
+        };
+        if r.aborted.load(Ordering::Acquire) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        // There is nothing to flush for an unrecorded local terminal.
+        if !r.enabled() {
+            if self.tx.try_send(Message::End(key, tx)).is_err() {
+                r.abort()
+            }
+            return;
+        }
+        let until = Instant::now() + CONTROL_WAIT;
+        if !self.post(Message::End(key, tx), until)
+            || rx
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .is_err()
+        {
+            r.abort();
+        }
     }
     fn manual(&self, key: Key, enabled: bool) -> Result<Option<String>> {
+        let r = self.recording(key).ok_or("连接已结束或日志服务不可用")?;
+        // Enable forwarding before queuing the request. The worker decides
+        // which side of the file boundary each Data message belongs to.
+        if enabled {
+            r.manual.store(true, Ordering::Release)
+        }
         let (tx, rx) = mpsc::channel();
-        self.0
-            .send(Message::Manual(key, enabled, tx))
-            .map_err(|_| "日志服务不可用")?;
-        rx.recv().map_err(|_| "日志服务不可用")?
+        let until = Instant::now() + CONTROL_WAIT;
+        if self.post(Message::Manual(key, enabled, tx), until)
+            && let Ok(result) = rx.recv_timeout(until.saturating_duration_since(Instant::now()))
+        {
+            return result;
+        }
+        r.abort();
+        Err("日志操作超时，记录可能不完整".into())
     }
     pub fn shutdown(&self) {
         let (tx, rx) = mpsc::channel();
-        if self.0.send(Message::Shutdown(tx)).is_ok() {
-            let _ = rx.recv();
+        let until = Instant::now() + CONTROL_WAIT;
+        if self.post(Message::Shutdown(tx), until) {
+            let _ = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
         }
     }
 }
@@ -200,7 +303,7 @@ struct Files {
     manual: Option<BufWriter<File>>,
 }
 impl Files {
-    fn write(&mut self, bytes: Option<&[u8]>, report: &Report) {
+    fn write(&mut self, bytes: Option<&[u8]>, state: &Recording) {
         for (manual, slot) in [(false, &mut self.auto), (true, &mut self.manual)] {
             let Some(file) = slot else { continue };
             let result = match bytes {
@@ -209,7 +312,7 @@ impl Files {
             };
             if result.is_err() {
                 *slot = None;
-                report(manual)
+                state.fail(manual)
             }
         }
     }
@@ -219,7 +322,7 @@ struct Capture {
     files: Files,
     parser: vte::Parser,
     plain: Plain,
-    report: Report,
+    state: Arc<Recording>,
 }
 impl Capture {
     fn data(&mut self, bytes: &[u8]) {
@@ -229,12 +332,15 @@ impl Capture {
         self.plain.text.clear();
         self.parser.advance(&mut self.plain, bytes);
         self.files
-            .write(Some(self.plain.text.as_bytes()), &self.report);
+            .write(Some(self.plain.text.as_bytes()), &self.state);
     }
     fn manual(&mut self, repo: &Repository, enabled: bool) -> Result<Option<String>> {
         if !enabled {
             if let Some(mut file) = self.files.manual.take() {
-                file.flush().map_err(|_| "日志写入失败")?;
+                file.flush().map_err(|_| {
+                    self.state.fail(true);
+                    "日志写入失败"
+                })?;
             }
             return Ok(None);
         }
@@ -265,9 +371,10 @@ fn worker(repo: Repository, rx: mpsc::Receiver<Message>) {
             match result {
                 Ok(m) => m,
                 Err(RecvTimeoutError::Timeout) => {
-                    for cap in captures.values_mut() {
-                        cap.files.write(None, &cap.report);
-                    }
+                    captures.retain(|_, cap| {
+                        cap.files.write(None, &cap.state);
+                        !cap.state.aborted.load(Ordering::Acquire)
+                    });
                     deadline = None;
                     continue;
                 }
@@ -278,13 +385,19 @@ fn worker(repo: Repository, rx: mpsc::Receiver<Message>) {
         } else {
             return;
         };
+        // Even an abandoned Begin/Manual must eventually release its file
+        // if no more output arrives after a blocked disk recovers.
+        deadline.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
         match message {
-            Message::Begin(key, name, auto, report) => {
+            Message::Begin(key, name, state) => {
+                if state.aborted.load(Ordering::Acquire) {
+                    continue;
+                }
                 let mut files = Files::default();
-                if auto {
+                if state.auto.load(Ordering::Acquire) {
                     match create(&repo, &name, true) {
                         Ok((file, _)) => files.auto = Some(file),
-                        Err(_) => report(false),
+                        Err(_) => state.fail(false),
                     }
                 }
                 captures.insert(
@@ -294,31 +407,38 @@ fn worker(repo: Repository, rx: mpsc::Receiver<Message>) {
                         files,
                         parser: vte::Parser::new(),
                         plain: Plain::default(),
-                        report,
+                        state,
                     },
                 );
             }
             Message::Data(key, bytes) => {
                 if let Some(cap) = captures.get_mut(&key) {
                     cap.data(&bytes);
-                    deadline.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
                 }
             }
             Message::Manual(key, on, reply) => {
                 let result = captures
                     .get_mut(&key)
+                    .filter(|cap| !cap.state.aborted.load(Ordering::Acquire))
                     .ok_or_else(|| "连接已结束".to_string())
-                    .and_then(|cap| cap.manual(&repo, on));
+                    .and_then(|cap| {
+                        let result = cap.manual(&repo, on);
+                        cap.state
+                            .manual
+                            .store(cap.files.manual.is_some(), Ordering::Release);
+                        result
+                    });
                 let _ = reply.send(result);
             }
-            Message::End(key) => {
+            Message::End(key, reply) => {
                 if let Some(mut cap) = captures.remove(&key) {
-                    cap.files.write(None, &cap.report)
+                    cap.files.write(None, &cap.state)
                 }
+                let _ = reply.send(());
             }
             Message::Shutdown(reply) => {
                 for cap in captures.values_mut() {
-                    cap.files.write(None, &cap.report);
+                    cap.files.write(None, &cap.state);
                 }
                 captures.clear();
                 let _ = reply.send(());

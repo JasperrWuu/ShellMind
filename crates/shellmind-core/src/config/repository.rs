@@ -31,18 +31,29 @@ fn lock(base: &Path, exclusive: bool) -> Result<File> {
         .write(true)
         .open(base.join("repository.lock"))
         .map_err(|_| "无法访问仓库设置")?;
-    if exclusive {
-        file.lock()
-    } else {
-        file.lock_shared()
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+        let attempt = if exclusive {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        };
+        match attempt {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(15))
+            }
+            Err(fs::TryLockError::WouldBlock) => return Err("仓库正忙，请稍后重试".into()),
+            Err(fs::TryLockError::Error(_)) => return Err("无法锁定仓库设置".into()),
+        }
     }
-    .map_err(|_| "无法锁定仓库设置")?;
-    Ok(file)
 }
 
-fn locate(base: &Path) -> Result<Store> {
+fn locate(base: &Path) -> Result<(Store, bool)> {
     match fs::read_to_string(base.join(LOCATION)) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Store(base.join(DATABASE))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok((Store(base.join(DATABASE)), true))
+        }
         Ok(value) => {
             let path = PathBuf::from(value).join(DATABASE);
             // A selected repository always came from a complete snapshot.
@@ -50,19 +61,34 @@ fn locate(base: &Path) -> Result<Store> {
             if !path.is_absolute() || !path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
                 return Err("找不到已选仓库，请检查存储设备或恢复仓库路径".into());
             }
-            Ok(Store(path))
+            Ok((Store(path), false))
         }
         Err(_) => Err("无法读取仓库位置".into()),
     }
 }
 
 impl Repository {
+    pub fn init(&self) -> Result<()> {
+        match self {
+            Self::Fixed(s) => s.init(),
+            Self::Managed(base) => {
+                let _lock = lock(base, true)?;
+                let (store, default_location) = locate(base)?;
+                if default_location {
+                    store.init()
+                } else {
+                    store.init_existing()
+                }
+            }
+        }
+    }
     pub fn with_store<T>(&self, op: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
         match self {
             Self::Fixed(store) => op(store),
             Self::Managed(base) => {
                 let _lock = lock(base, false)?;
-                op(&locate(base)?)
+                let (store, _) = locate(base)?;
+                op(&store)
             }
         }
     }
@@ -72,7 +98,7 @@ impl Repository {
             return Err("仓库位置固定".into());
         };
         let _lock = lock(base, true)?;
-        let store = locate(base)?;
+        let (store, _) = locate(base)?;
         let location = folder
             .to_str()
             .filter(|_| folder.is_absolute() && folder.is_dir())

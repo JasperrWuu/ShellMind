@@ -53,10 +53,13 @@ const powershellTheme = computed(() => {
   };
 });
 
+type Paste = string | Promise<string>;
+type Valid = () => boolean;
 type InputBridge = {
-  active: (id: number) => boolean;
+  active: (id: number, automatic?: boolean) => boolean;
   mirror: (id: number, data: string, backspace?: boolean) => void;
   failed: (id: number) => void;
+  notify?: (message: string) => void;
 };
 export function session(initial: Profile, bridge?: InputBridge) {
   const id = ++counter;
@@ -81,14 +84,22 @@ export function session(initial: Profile, bridge?: InputBridge) {
   let writeInput:
     | ((bytes: Uint8Array, valid?: () => boolean) => Promise<boolean>)
     | undefined;
+  let pasteInput:
+    ((value: Paste, valid?: Valid) => Promise<boolean>) | undefined;
   let term: Terminal | undefined, fit: FitAddon | undefined;
   let attempt = 0,
     opening = Promise.resolve(),
+    disposed = false,
     stopping = false,
     registered = false;
   const target = () => ({ session: id, attempt });
+  let manualRevision = 0;
+  const logErrors = new Set<string>();
+  function showErrors(error?: string) {
+    state.error = [error, ...logErrors].filter(Boolean).join(" · ");
+  }
   function report(err: unknown) {
-    state.error = String(err);
+    showErrors(String(err));
     bridge?.failed(id);
   }
   function ended(error?: string) {
@@ -105,7 +116,7 @@ export function session(initial: Profile, bridge?: InputBridge) {
     state.challenge = null;
     if (term) term.options.disableStdin = true;
     state.status = error && state.status === "正在连接" ? "连接失败" : "已断开";
-    state.error = error || "";
+    showErrors(error);
   }
   function layout() {
     if (!term || !fit || !host.clientWidth || !host.clientHeight) return;
@@ -183,21 +194,70 @@ export function session(initial: Profile, bridge?: InputBridge) {
     let seq = 0,
       pending = 0,
       inputChain = Promise.resolve();
-    function send(bytes: Uint8Array, valid?: () => boolean) {
+    // xterm performs newline and bracketed-paste conversion synchronously.
+    // Capture that one event inside its reserved queue slot, without mirroring it.
+    let capture: ((text: string) => void) | undefined;
+    function convertPaste(text: string) {
+      let converted = "";
+      capture = (part) => (converted += part);
+      try {
+        x.paste(text);
+      } finally {
+        capture = undefined;
+      }
+      return converted;
+    }
+    let generation = 0;
+    async function write(bytes: Uint8Array) {
+      await invoke("input", {
+        target: dest,
+        seq: seq + 1,
+        bytes: Array.from(bytes),
+      });
+      seq++;
+    }
+    function send(source: Uint8Array | Paste, valid?: Valid) {
       if (!online()) return Promise.resolve(false);
       if (pending >= 32) {
         report("终端繁忙，本次输入未发送");
         return Promise.resolve(false);
       }
       pending++;
+      const ticket = generation;
       let ok = false;
       inputChain = inputChain
         .then(async () => {
-          // A multiline paste is one queue item. Split only the IPC payload
-          // so later keys cannot interrupt it or split UTF-8 characters.
+          if (!online() || ticket !== generation) return;
+          let bytes: Uint8Array;
+          let bracketed = false;
+          if (ArrayBuffer.isView(source)) bytes = source;
+          else {
+            const text = typeof source === "string" ? source : await source;
+            if (!online()) return;
+            if (!text || valid?.() === false) {
+              // Don't let an Enter already queued behind a cancelled paste run alone.
+              generation++;
+              return;
+            }
+            const value = convertPaste(text);
+            bracketed =
+              value.startsWith("\x1b[200~") &&
+              value.endsWith("\x1b[201~") &&
+              value.length === text.replace(/\r\n/g, "\r").length + 12;
+            bytes = encoder.encode(value);
+          }
+          // Reserve the closing delimiter for the last frame, so that cancellation
+          // never leaves half a delimiter on the wire.
+          const endOfText = bytes.length - (bracketed ? 6 : 0);
           for (let start = 0; start < bytes.length;) {
-            if (!online() || valid?.() === false) return;
+            if (!online()) return;
+            if (valid?.() === false) {
+              if (!ArrayBuffer.isView(source)) generation++;
+              if (start && bracketed) await write(bytes.subarray(endOfText));
+              return;
+            }
             let end = Math.min(start + 32768, bytes.length);
+            if (end < bytes.length) end = Math.min(end, endOfText);
             while (
               end > start &&
               end < bytes.length &&
@@ -205,27 +265,24 @@ export function session(initial: Profile, bridge?: InputBridge) {
             )
               end--;
             if (end === start) end = start + 32768;
-            await invoke("input", {
-              target: dest,
-              seq: seq + 1,
-              bytes: Array.from(
-                start === 0 && end === bytes.length
-                  ? bytes
-                  : bytes.subarray(start, end),
-              ),
-            });
-            seq++;
+            await write(
+              start === 0 && end === bytes.length
+                ? bytes
+                : bytes.subarray(start, end),
+            );
             start = end;
           }
           ok = true;
         })
         .catch((e) => {
+          if (!ArrayBuffer.isView(source)) generation++;
           if (online()) report(e);
         })
         .finally(() => pending--);
       return inputChain.then(() => ok);
     }
     writeInput = send;
+    pasteInput = send;
     // Only keyboard events and committed text may be mirrored. Device replies,
     // focus reporting and mouse protocols also arrive on xterm's onData.
     let key: string | undefined;
@@ -233,6 +290,10 @@ export function session(initial: Profile, bridge?: InputBridge) {
       key = event.key;
     });
     x.onData((data) => {
+      if (capture) {
+        capture(data);
+        return;
+      }
       const human = key === data || !/[\x00-\x1f\x7f-\x9f]/.test(data);
       key = undefined;
       if (!online()) return;
@@ -283,7 +344,7 @@ export function session(initial: Profile, bridge?: InputBridge) {
     layout();
     if (
       host.clientWidth &&
-      (!bridge || bridge.active(id)) &&
+      (!bridge || bridge.active(id, true)) &&
       !document.querySelector("dialog[open]")
     )
       x.focus();
@@ -298,6 +359,8 @@ export function session(initial: Profile, bridge?: InputBridge) {
   }
   function connect(secret: string | null = null, updated?: Profile) {
     if (
+      disposed ||
+      stopTask ||
       stopping ||
       (attempt && ["正在连接", "已连接", "正在断开"].includes(state.status))
     )
@@ -312,6 +375,7 @@ export function session(initial: Profile, bridge?: InputBridge) {
     state.status = "正在连接";
     state.logPath = "";
     state.logBusy = false;
+    logErrors.clear();
     state.error = "";
     if (profile.config.kind === "RDP") {
       opening = rdp
@@ -323,7 +387,7 @@ export function session(initial: Profile, bridge?: InputBridge) {
             if (attempt !== dest.attempt || state.status === "正在断开") return;
             if (value === 1) {
               state.status = "已连接";
-              if (bridge?.active(id)) rdp.focus();
+              if (bridge?.active(id, true)) rdp.focus();
             } else ended(error);
           },
           saved,
@@ -339,11 +403,18 @@ export function session(initial: Profile, bridge?: InputBridge) {
       if (attempt !== dest.attempt) return;
       if (f instanceof ArrayBuffer) return write?.(f);
       if (f.type === "logerror") {
-        if (f.manual) state.logPath = "";
-        if (state.status === "正在连接" || state.status === "已连接")
-          state.error =
-            (f.manual ? "手动" : "自动") +
-            "日志写入失败，请检查仓库目录和磁盘空间";
+        if (f.manual) {
+          manualRevision++;
+          state.logPath = "";
+        }
+        const message =
+          (f.manual ? "手动" : "自动") +
+          "日志写入失败，请检查仓库目录和磁盘空间";
+        if (!logErrors.has(message)) {
+          logErrors.add(message);
+          state.error = [state.error, message].filter(Boolean).join(" · ");
+          if (stopping) bridge?.notify?.(label() + " · " + message);
+        }
         return;
       }
       if (f.type === "trust") {
@@ -377,14 +448,28 @@ export function session(initial: Profile, bridge?: InputBridge) {
         ended(String(e));
       });
   }
-  async function stop(remove: boolean) {
+  let stopTask: Promise<void> | undefined;
+  let removing = false;
+  function stop(remove: boolean): Promise<void> {
+    if (disposed) return Promise.resolve();
+    if (stopTask) {
+      return remove && !removing ? stopTask.then(() => stop(true)) : stopTask;
+    }
+    removing = remove;
+    stopTask = finishStop(remove).finally(() => {
+      stopTask = undefined;
+    });
+    return stopTask;
+  }
+  async function finishStop(remove: boolean) {
     // Block late ready/trust frames immediately, even while open is pending.
     stopping = true;
     state.status = "正在断开";
     state.logPath = "";
     state.logBusy = false;
     state.challenge = null;
-    state.error = "";
+    showErrors();
+    const previousErrors = logErrors.size;
     if (term) term.options.disableStdin = true;
     try {
       await opening;
@@ -395,7 +480,10 @@ export function session(initial: Profile, bridge?: InputBridge) {
     }
     state.status = "已断开";
     state.challenge = null;
+    if (!remove && logErrors.size > previousErrors)
+      throw label() + " · " + state.error;
     if (remove) {
+      disposed = true;
       attempt++;
       observer.disconnect();
       detach?.();
@@ -429,13 +517,19 @@ export function session(initial: Profile, bridge?: InputBridge) {
       )
         return;
       const dest = target();
+      const revision = manualRevision;
       state.logBusy = true;
       try {
         const path = await invoke<string | null>("set_recording", {
           target: dest,
           enabled: !state.logPath,
         });
-        if (attempt !== dest.attempt || state.status !== "已连接") return;
+        if (
+          attempt !== dest.attempt ||
+          state.status !== "已连接" ||
+          revision !== manualRevision
+        )
+          return;
         state.logPath = path ?? "";
         return path;
       } finally {
@@ -468,9 +562,10 @@ export function session(initial: Profile, bridge?: InputBridge) {
     clear: () => term?.clear(),
     selection: () => term?.getSelection() ?? "",
     selectAll: () => term?.selectAll(),
-    paste: (text: string) => {
-      if (text && state.status === "已连接") term?.paste(text);
-    },
+    paste: (value: Paste, valid?: Valid) =>
+      value && state.status === "已连接"
+        ? pasteInput?.(value, valid)
+        : undefined,
     connect,
     stop,
     focus: () =>

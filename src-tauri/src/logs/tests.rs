@@ -264,3 +264,83 @@ fn auto_logging_only_applies_to_device_connections() {
         .1
     );
 }
+
+#[test]
+fn blocked_writer_does_not_stall_unrecorded_output_or_exit() {
+    let base = tempfile::tempdir().unwrap();
+    let repo = Repository::Managed(base.path().to_owned());
+    repo.init().unwrap();
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .open(base.path().join("repository.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let logs = Logs::new(repo).unwrap();
+    logs.begin((1, 1), "local".into(), false, Box::new(no_error));
+    let (tx, rx) = mpsc::channel();
+    logs.begin(
+        (2, 1),
+        "remote".into(),
+        true,
+        Box::new(move |m| tx.send(m).unwrap()),
+    );
+    let service = logs.clone();
+    let (tx, done) = mpsc::channel();
+    let task = std::thread::spawn(move || {
+        for _ in 0..300 {
+            service.data((1, 1), vec![65])
+        }
+        tx.send(()).unwrap();
+        for _ in 0..300 {
+            service.data((2, 1), vec![66])
+        }
+        service.shutdown();
+        tx.send(()).unwrap();
+    });
+    done.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(!rx.recv_timeout(Duration::from_secs(2)).unwrap());
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    lock.unlock().unwrap();
+    task.join().unwrap();
+    logs.shutdown();
+}
+
+#[test]
+fn final_flush_failure_clears_only_failed_destination() {
+    // A read-only file accepts buffered writes, then rejects flush.
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("readonly.txt");
+    fs::write(&path, []).unwrap();
+    let good = root.path().join("healthy.txt");
+    let (tx, rx) = mpsc::channel();
+    let state = Arc::new(Recording {
+        auto: AtomicBool::new(true),
+        manual: AtomicBool::new(true),
+        aborted: AtomicBool::new(false),
+        report: Box::new(move |m| tx.send(m).unwrap()),
+    });
+    let mut cap = Capture {
+        name: "FW".into(),
+        state: state.clone(),
+        parser: vte::Parser::new(),
+        plain: Plain::default(),
+        files: Files {
+            auto: Some(BufWriter::new(File::create(&good).unwrap())),
+            manual: Some(BufWriter::new(File::open(&path).unwrap())),
+        },
+    };
+    cap.data(b"first");
+    assert!(rx.try_recv().is_err());
+    assert!(cap.manual(&Store(path.clone()).into(), false).is_err());
+    assert!(rx.try_recv().unwrap());
+    assert!(!state.manual.load(Ordering::Acquire));
+    cap.data(b"second");
+    cap.files.write(None, &state);
+    assert_eq!(fs::read(good).unwrap(), b"firstsecond");
+    cap.files.auto = Some(BufWriter::new(File::open(path).unwrap()));
+    cap.data(b"last");
+    cap.files.write(None, &state);
+    assert!(!rx.try_recv().unwrap());
+    assert!(!state.enabled());
+}

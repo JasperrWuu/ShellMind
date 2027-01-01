@@ -26,7 +26,12 @@ import StartPage from "./StartPage.vue";
 import { cardKeys, cycle, menuKeys, openCard } from "./cardKeys";
 import QuickDialog from "./QuickDialog.vue";
 import { chord, display, matchKey } from "./keys";
-import { flushAppearance, prefs, defaults as defaultLook } from "./appearance";
+import {
+  flushForExit,
+  flushAppearance,
+  prefs,
+  defaults as defaultLook,
+} from "./appearance";
 import FolderPicker from "./FolderPicker.vue";
 import {
   protocols,
@@ -137,7 +142,16 @@ function connect(kind: Kind, p?: Profile, t?: Session, edit = false) {
   reconnect.value = t;
   form.value = p || defaults(kind, folder.value);
 }
+function available(t: Session) {
+  return tabs.value.includes(t) && !closing.has(t);
+}
+function localEditorFocused() {
+  return !!document.activeElement?.closest(
+    "input,textarea:not(.xterm-helper-textarea),select,[contenteditable=true],.picker,.menu,dialog",
+  );
+}
 function editConnection(t: Session) {
+  if (!available(t)) return;
   const latest = catalog.value.profiles.find((p) => p.id === t.profile.id);
   connect(t.profile.config.kind, latest ?? t.profile, t);
 }
@@ -156,6 +170,8 @@ function launch(p: Profile) {
 }
 async function submit(p: Profile, secret: string | null, save: boolean) {
   const t = reconnect.value;
+  if (t && !available(t)) return;
+  const previousTab = editing.value ? current.value : undefined;
   const initial = form.value;
   const factory = !editing.value && !t ? await import("./terminal") : null;
   if (save) {
@@ -175,7 +191,7 @@ async function submit(p: Profile, secret: string | null, save: boolean) {
       secret = null;
     }
   }
-  if (t) {
+  if (t && available(t)) {
     select(t);
     t.connect(secret, { ...p, config: { ...p.config } });
   } else if (factory) {
@@ -187,7 +203,9 @@ async function submit(p: Profile, secret: string | null, save: boolean) {
         {
           mirror,
           failed,
-          active: (id) =>
+          notify,
+          active: (id, automatic) =>
+            (!automatic || (!document.hidden && !localEditorFocused())) &&
             id === current.value?.id &&
             !menu.value &&
             !form.value &&
@@ -198,15 +216,25 @@ async function submit(p: Profile, secret: string | null, save: boolean) {
       );
       tabs.value = [...tabs.value, created];
       select(created);
-      nextTick(() => created.connect(secret));
+      nextTick(() => {
+        if (available(created)) created.connect(secret);
+      });
     }
   }
   if (form.value === initial) {
     form.value = undefined;
     reconnect.value = undefined;
+    if (
+      previousTab &&
+      previousTab === current.value &&
+      !textTab(previousTab) &&
+      available(previousTab)
+    )
+      previousTab.focus();
   }
 }
 function retry(t: Session) {
+  if (!available(t)) return;
   const p = catalog.value.profiles.find((item) => item.id === t.profile.id);
   if (p?.hasSecret && sameLogin(p.config, t.profile.config)) {
     t.connect(null, { ...p, config: t.profile.config });
@@ -304,27 +332,34 @@ async function terminalAction(
   const localIp = action === "pasteLocalIp";
   const attempt = t.attempt(),
     targets = recipients();
-  try {
-    const value = await invoke<string>(
-      localIp ? "usg0_ipv4" : "clipboard_text",
-    );
-    if (
-      current.value !== t ||
-      attempt !== t.attempt() ||
-      targets !== recipients() ||
-      hasQuick.value ||
-      t.state.status !== "已连接" ||
-      !t.host.contains(document.activeElement) ||
-      menu.value ||
-      mode.value ||
-      form.value ||
-      settings.value
-    )
-      return;
-    if (value) paste(t, value);
-  } catch (error) {
-    notify(localIp ? String(error) : "剪贴板不可用");
-  }
+  // Reserve positions immediately, before a subsequent key can overtake the read.
+  let timer: number | undefined;
+  const value = Promise.race([
+    invoke<string>(localIp ? "usg0_ipv4" : "clipboard_text"),
+    new Promise<string>((_, reject) => {
+      timer = window.setTimeout(() => reject("读取超时"), 5000);
+    }),
+  ])
+    .catch((error) => {
+      notify(localIp ? String(error) : "剪贴板不可用");
+      return "";
+    })
+    .finally(() => clearTimeout(timer));
+  paste(
+    t,
+    value,
+    () =>
+      current.value === t &&
+      attempt === t.attempt() &&
+      targets === recipients() &&
+      !hasQuick.value &&
+      t.state.status === "已连接" &&
+      t.host.contains(document.activeElement) &&
+      !menu.value &&
+      !mode.value &&
+      !form.value &&
+      !settings.value,
+  );
 }
 function profileMenu(e: MouseEvent, p: Profile) {
   saved.value = p;
@@ -852,7 +887,7 @@ watch(
   async (pending) => {
     if (!pending) return;
     await nextTick();
-    if (!document.querySelector("dialog[open]"))
+    if (!localEditorFocused() && !document.querySelector("dialog[open]"))
       current.value?.host
         .closest(".pane")
         ?.querySelector<HTMLElement>(".trust")
@@ -896,7 +931,7 @@ async function requestExit() {
   }
   busy.value = true;
   try {
-    await flushAppearance();
+    await flushForExit();
     await win.destroy();
   } catch (e) {
     showError(e);
@@ -932,11 +967,16 @@ async function confirm() {
       (mode.value === "rename" || mode.value === "deleteFolder") &&
       selectedFolder.value
     ) {
-      const [id, parent] = selectedFolder.value;
+      const [id, parent, original] = selectedFolder.value;
       if (mode.value === "rename") {
-        await invoke("rename_folder", { id, name: rename.value.trim() });
+        await invoke("rename_folder", {
+          id,
+          parent,
+          original,
+          name: rename.value.trim(),
+        });
       } else {
-        await invoke("delete_folder", { id });
+        await invoke("delete_folder", { id, parent, original });
         expanded.value.delete(id);
         if (folder.value === id) folder.value = parent;
         if (creatingIn.value === id) cancelFolder();
@@ -952,7 +992,7 @@ async function confirm() {
     }
     if (mode.value === "exit") {
       await Promise.all(tabs.value.map((t) => closing.get(t) ?? t.stop(false)));
-      await flushAppearance();
+      await flushForExit();
       await win.destroy();
       return;
     }
@@ -961,6 +1001,8 @@ async function confirm() {
     dismiss();
   } catch (e) {
     error.value = String(e);
+    if (mode.value === "rename" || mode.value === "deleteFolder")
+      await refresh().catch(() => {});
   } finally {
     busy.value = false;
   }
@@ -985,11 +1027,7 @@ let unlistenFocus: ReturnType<typeof win.onFocusChanged> | undefined;
 onMounted(() => {
   unlistenFocus = win.onFocusChanged?.(({ payload: focused }) => {
     const t = current.value;
-    if (
-      focused &&
-      t?.profile.config.kind === "RDP" &&
-      !document.activeElement?.closest("input,textarea,.picker,.menu,dialog")
-    )
+    if (focused && t?.profile.config.kind === "RDP" && !localEditorFocused())
       t.focus();
   });
   refresh().catch(showError);

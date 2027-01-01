@@ -52,6 +52,7 @@ impl server::Handler for Echo {
         id: ChannelId,
         s: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        s.data(id, b"banner".to_vec())?;
         s.channel_success(id)?;
         Ok(())
     }
@@ -161,6 +162,8 @@ fn ssh_trust_auth_echo_rotation() {
             Event::End(e) => panic!("{e:?}"),
             _ => panic!(),
         }
+        assert!(matches!(next(&rx),Event::Bytes(1,b) if b==b"banner"));
+        sessions.ack(t, 1).unwrap();
         sessions.input(t, 1, b"hello".to_vec()).unwrap();
         assert!(matches!(next(&rx),Event::Bytes(_,b) if b==b"hello"));
         sessions.stop(t, false).unwrap();
